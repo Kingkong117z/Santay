@@ -3,6 +3,7 @@
 mod config;
 mod net;
 mod providers;
+mod updater;
 
 use config::{cache_dir, load_config, save_config, SiteCookie};
 use net::HttpEngine;
@@ -31,17 +32,166 @@ fn thumb_cache_path(site: &str, url: &str) -> std::path::PathBuf {
     cache_dir().join(format!("{}_{:016x}.img", site, key))
 }
 
+fn spawn_check_update(
+    ui_weak: slint::Weak<MainWindow>,
+    latest_info: Arc<Mutex<Option<updater::UpdateInfo>>>,
+    silent: bool,
+) {
+    if !silent {
+        if let Some(u) = ui_weak.upgrade() {
+            u.set_update_checking(true);
+            u.set_update_status("Memeriksa rilis terbaru di GitHub...".into());
+        }
+    }
+
+    tokio::spawn(async move {
+        let res = updater::check_latest().await;
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(u) = ui_weak.upgrade() else { return; };
+            u.set_update_checking(false);
+            match res {
+                Ok(info) => {
+                    u.set_latest_version(info.latest_version.clone().into());
+                    u.set_update_url(info.html_url.clone().into());
+                    u.set_update_changelog(info.changelog.clone().into());
+                    u.set_update_available(info.has_update);
+
+                    if info.has_update {
+                        u.set_update_status(
+                            format!("Versi baru v{} tersedia! Klik tombol di bawah untuk update otomatis.", info.latest_version).into(),
+                        );
+                        if silent {
+                            u.set_status_text(
+                                format!("Update tersedia: v{} (klik ikon lonceng 🔔 di kiri atas).", info.latest_version).into(),
+                            );
+                        }
+                    } else if !silent {
+                        u.set_update_status("Sudah versi paling baru.".into());
+                    }
+
+                    if let Ok(mut guard) = latest_info.lock() {
+                        *guard = Some(info);
+                    }
+                }
+                Err(err) => {
+                    if !silent {
+                        u.set_update_status(err.into());
+                    }
+                }
+            }
+        });
+    });
+}
+
 #[tokio::main]
 async fn main() -> Result<(), slint::PlatformError> {
     let cfg = load_config();
     let cfg_state = Arc::new(Mutex::new(cfg.clone()));
     let http_state = Arc::new(Mutex::new(HttpEngine::new(cfg.clone())));
     let search_gen = Arc::new(Mutex::new(0u64));
+    let latest_info: Arc<Mutex<Option<updater::UpdateInfo>>> = Arc::new(Mutex::new(None));
 
     let ui = MainWindow::new()?;
+    ui.set_current_version(updater::CURRENT_VERSION.into());
     ui.set_privacy_blur(cfg.privacy_blur);
     ui.set_r34_user_id(cfg.rule34_user_id.clone().into());
     ui.set_r34_api_key(cfg.rule34_api_key.clone().into());
+
+    // Silent update check on startup
+    spawn_check_update(ui.as_weak(), Arc::clone(&latest_info), true);
+
+    // Manual update check
+    {
+        let ui_weak = ui.as_weak();
+        let latest_info = Arc::clone(&latest_info);
+        ui.on_check_update(move || {
+            spawn_check_update(ui_weak.clone(), Arc::clone(&latest_info), false);
+        });
+    }
+
+    // Open GitHub Releases page
+    ui.on_open_github_releases(|| {
+        updater::open_url(updater::RELEASES_PAGE_URL);
+    });
+
+    // Download & apply update
+    {
+        let ui_weak = ui.as_weak();
+        let latest_info = Arc::clone(&latest_info);
+        ui.on_start_update(move || {
+            let url = latest_info
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .map(|i| i.download_url)
+                .unwrap_or_default();
+
+            if let Some(u) = ui_weak.upgrade() {
+                if url.is_empty() {
+                    u.set_update_status("Link file ZIP rilis tidak ditemukan.".into());
+                    return;
+                }
+                u.set_update_downloading(true);
+                u.set_update_progress(0.0);
+                u.set_update_status("Memulai unduhan...".into());
+            }
+
+            let ui_dl = ui_weak.clone();
+            tokio::spawn(async move {
+                let mut last_pct_step: i32 = -1;
+                let res = updater::download_and_extract(&url, |pct, done, total| {
+                    let step = (pct * 100.0) as i32;
+                    if step == last_pct_step && step < 100 {
+                        return;
+                    }
+                    last_pct_step = step;
+                    let ui_p = ui_dl.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = ui_p.upgrade() {
+                            u.set_update_progress(pct);
+                            let done_mb = done as f64 / 1_048_576.0;
+                            let total_mb = total as f64 / 1_048_576.0;
+                            let text = if total > 0 {
+                                format!("Mengunduh update: {}% ({:.1} / {:.1} MB)", step, done_mb, total_mb)
+                            } else {
+                                format!("Mengunduh update: {:.1} MB", done_mb)
+                            };
+                            u.set_update_status(text.into());
+                        }
+                    });
+                })
+                .await;
+
+                match res {
+                    Ok(extract_dir) => {
+                        let apply = updater::launch_apply_script(&extract_dir);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(u) = ui_dl.upgrade() {
+                                match apply {
+                                    Ok(()) => {
+                                        u.set_update_status("Menerapkan update dan memulai ulang...".into());
+                                        let _ = slint::quit_event_loop();
+                                    }
+                                    Err(err) => {
+                                        u.set_update_downloading(false);
+                                        u.set_update_status(err.into());
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(u) = ui_dl.upgrade() {
+                                u.set_update_downloading(false);
+                                u.set_update_status(err.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
 
     // Toggle blur
     {
@@ -140,7 +290,7 @@ async fn main() -> Result<(), slint::PlatformError> {
             let p = (page.max(1)) as usize;
 
             if site != "rule34" && site != "pixiv" {
-                u.set_status_text(format!("Provider '{}' belum aktif di v0.2.0.", site).into());
+                u.set_status_text(format!("Provider '{}' belum aktif di v0.2.1.", site).into());
                 return;
             }
 
@@ -197,7 +347,6 @@ async fn main() -> Result<(), slint::PlatformError> {
                             }
                         });
 
-                        // Lazy-load thumbnails sequentially to keep CPU/RAM light
                         for (idx, s_key, t_url) in thumbs {
                             if *gen_ref.lock().unwrap() != my_gen {
                                 break;

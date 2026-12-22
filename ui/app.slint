@@ -1,4 +1,4 @@
-﻿import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+﻿import { Button, LineEdit, ScrollView, ProgressIndicator } from "std-widgets.slint";
 
 export struct CardData {
     id: string,
@@ -11,7 +11,7 @@ export struct CardData {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.2.0 (Portable)";
+    title: "Santay v0.2.1 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -25,8 +25,20 @@ export component MainWindow inherits Window {
     in-out property <bool> privacy-blur: true;
     in-out property <bool> is-loading: false;
     in-out property <bool> show-settings: false;
+    in-out property <bool> show-update: false;
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
     in-out property <[CardData]> results: [];
+
+    // Update properties
+    in-out property <string> current-version: "0.2.1";
+    in-out property <string> latest-version: "";
+    in-out property <bool> update-available: false;
+    in-out property <bool> update-checking: false;
+    in-out property <bool> update-downloading: false;
+    in-out property <float> update-progress: 0.0;
+    in-out property <string> update-status: "Klik 'Cek Update' untuk memeriksa rilis terbaru.";
+    in-out property <string> update-changelog: "";
+    in-out property <string> update-url: "https://github.com/Kingkong117z/Santay/releases";
 
     // Settings inputs
     in-out property <string> r34-user-id: "";
@@ -40,28 +52,48 @@ export component MainWindow inherits Window {
     callback toggle-blur();
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
+    callback check-update();
+    callback start-update();
+    callback open-github-releases();
 
     HorizontalLayout {
         // Sidebar
         Rectangle {
-            width: 190px;
+            width: 196px;
             background: #181a21;
             VerticalLayout {
                 padding: 12px;
                 spacing: 8px;
 
-                Text {
-                    text: "SANTAY";
-                    font-size: 18px;
-                    font-weight: 700;
-                    color: #e6e8f0;
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "SANTAY";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: #e6e8f0;
+                        }
+                        Text {
+                            text: "v" + root.current-version + " • Portable";
+                            font-size: 12px;
+                            color: #8b90a0;
+                        }
+                    }
+                    // Bell icon button
+                    Button {
+                        text: root.update-available ? "🔔!" : "🔔";
+                        width: 44px;
+                        primary: root.update-available;
+                        clicked => {
+                            root.show-settings = false;
+                            root.show-update = !root.show-update;
+                        }
+                    }
                 }
-                Text {
-                    text: "v0.2.0 • Portable";
-                    font-size: 12px;
-                    color: #8b90a0;
-                }
-                Rectangle { height: 8px; }
+
+                Rectangle { height: 6px; }
 
                 for site in [
                     { k: "rule34", label: "Rule34 (Aktif)" },
@@ -71,9 +103,10 @@ export component MainWindow inherits Window {
                     { k: "rule34video", label: "Rule34Video (Soon)" }
                 ]: Button {
                     text: site.label;
-                    primary: root.active-site == site.k && !root.show-settings;
+                    primary: root.active-site == site.k && !root.show-settings && !root.show-update;
                     clicked => {
                         root.show-settings = false;
+                        root.show-update = false;
                         root.active-site = site.k;
                         root.current-page = 1;
                         root.select-site(site.k);
@@ -87,9 +120,23 @@ export component MainWindow inherits Window {
                     clicked => { root.toggle-blur(); }
                 }
                 Button {
+                    text: root.update-available ? "Update Tersedia!" : "Cek Update";
+                    primary: root.show-update || root.update-available;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = true;
+                        if !root.update-available && !root.update-checking {
+                            root.check-update();
+                        }
+                    }
+                }
+                Button {
                     text: "Pengaturan";
                     primary: root.show-settings;
-                    clicked => { root.show-settings = !root.show-settings; }
+                    clicked => {
+                        root.show-update = false;
+                        root.show-settings = !root.show-settings;
+                    }
                 }
             }
         }
@@ -107,6 +154,8 @@ export component MainWindow inherits Window {
                     placeholder-text: "Cari tag atau kata kunci...";
                     text <=> root.search-query;
                     accepted => {
+                        root.show-settings = false;
+                        root.show-update = false;
                         root.current-page = 1;
                         root.do-search(root.search-query, 1);
                     }
@@ -116,6 +165,8 @@ export component MainWindow inherits Window {
                     enabled: !root.is-loading;
                     primary: true;
                     clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
                         root.current-page = 1;
                         root.do-search(root.search-query, 1);
                     }
@@ -128,12 +179,95 @@ export component MainWindow inherits Window {
                 font-size: 12px;
             }
 
-            if root.show-settings: ScrollView {
+            // Update Panel
+            if root.show-update: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        background: #1d2029;
+                        border-radius: 8px;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Pembaruan Aplikasi Santay";
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: #eef0f6;
+                            }
+                            Text {
+                                text: "Versi saat ini: v" + root.current-version
+                                    + (root.latest-version != "" ? ("   •   Versi terbaru: v" + root.latest-version) : "");
+                                font-size: 13px;
+                                color: #c4c8d4;
+                            }
+                            Text {
+                                text: root.update-status;
+                                font-size: 13px;
+                                color: root.update-available ? #5eb0ff : #9aa0b2;
+                                wrap: word-wrap;
+                            }
+
+                            if root.update-downloading: VerticalLayout {
+                                spacing: 4px;
+                                ProgressIndicator {
+                                    progress: root.update-progress;
+                                    height: 12px;
+                                }
+                            }
+
+                            if root.update-changelog != "": Rectangle {
+                                background: #14161d;
+                                border-radius: 6px;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: "Log Perubahan:";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: #d6dae6;
+                                    }
+                                    Text {
+                                        text: root.update-changelog;
+                                        font-size: 12px;
+                                        color: #a3a9bc;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: root.update-checking ? "Memeriksa..." : "Cek Ulang";
+                                    enabled: !root.update-checking && !root.update-downloading;
+                                    clicked => { root.check-update(); }
+                                }
+                                if root.update-available: Button {
+                                    text: root.update-downloading ? "Mengunduh..." : "Download & Update Sekarang";
+                                    primary: true;
+                                    enabled: !root.update-downloading;
+                                    clicked => { root.start-update(); }
+                                }
+                                Button {
+                                    text: "Buka Halaman GitHub";
+                                    clicked => { root.open-github-releases(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Settings Panel
+            if root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     spacing: 12px;
 
-                    // Rule34 Auth
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -166,7 +300,6 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Cookie Settings
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -207,7 +340,7 @@ export component MainWindow inherits Window {
             }
 
             // 5-column thumbnail grid
-            if !root.show-settings: ScrollView {
+            if !root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 viewport-width: self.visible-width;
                 VerticalLayout {
@@ -256,7 +389,6 @@ export component MainWindow inherits Window {
                                         vertical-alignment: center;
                                     }
 
-                                    // Privacy blur overlay (opens on hover)
                                     if root.privacy-blur && !hover.has-hover: Rectangle {
                                         width: 100%;
                                         height: 100%;
@@ -285,7 +417,7 @@ export component MainWindow inherits Window {
             }
 
             // Pagination
-            if !root.show-settings: HorizontalLayout {
+            if !root.show-settings && !root.show-update: HorizontalLayout {
                 spacing: 10px;
                 alignment: center;
                 Button {
