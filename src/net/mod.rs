@@ -60,27 +60,35 @@ impl HttpEngine {
     }
 
     pub async fn get_text(&self, site_key: &str, url: &str, referer: &str) -> Result<String, String> {
-        let resp = self
-            .client
-            .get(url)
-            .headers(self.headers_for(site_key, referer))
-            .send()
-            .await
-            .map_err(|e| format!("Network error: {}", e))?;
+        let mut attempts = 0u8;
+        loop {
+            attempts += 1;
+            let resp = self
+                .client
+                .get(url)
+                .headers(self.headers_for(site_key, referer))
+                .send()
+                .await
+                .map_err(|e| format!("Network error: {}", e))?;
 
-        let status = resp.status();
-        if status.as_u16() == 403 || status.as_u16() == 405 {
-            return Err(format!(
-                "HTTP {} di {}. Coba masukkan cookie cf_clearance & User-Agent dari Edge di menu Pengaturan.",
-                status.as_u16(),
-                site_key
-            ));
-        }
-        if !status.is_success() {
-            return Err(format!("HTTP {} saat mengakses {}", status.as_u16(), site_key));
-        }
+            let status = resp.status();
+            if status.as_u16() == 429 && attempts < 3 {
+                tokio::time::sleep(Duration::from_millis(1200 * attempts as u64)).await;
+                continue;
+            }
+            if status.as_u16() == 403 || status.as_u16() == 405 {
+                return Err(format!(
+                    "HTTP {} di {}. Coba masukkan cookie cf_clearance & User-Agent dari Edge di menu Pengaturan.",
+                    status.as_u16(),
+                    site_key
+                ));
+            }
+            if !status.is_success() {
+                return Err(format!("HTTP {} saat mengakses {}", status.as_u16(), site_key));
+            }
 
-        resp.text().await.map_err(|e| format!("Read error: {}", e))
+            return resp.text().await.map_err(|e| format!("Read error: {}", e));
+        }
     }
 
     pub async fn get_bytes(&self, site_key: &str, url: &str, referer: &str) -> Result<Vec<u8>, String> {

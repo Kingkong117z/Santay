@@ -7,7 +7,7 @@ mod updater;
 
 use config::{cache_dir, load_config, save_config, SiteCookie};
 use net::HttpEngine;
-use providers::{pixiv::PixivProvider, rule34::Rule34Provider, SiteProvider};
+use providers::{pixiv::PixivProvider, rule34::Rule34Provider, PixivOptions, SiteProvider};
 use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -97,10 +97,8 @@ async fn main() -> Result<(), slint::PlatformError> {
     ui.set_r34_user_id(cfg.rule34_user_id.clone().into());
     ui.set_r34_api_key(cfg.rule34_api_key.clone().into());
 
-    // Silent update check on startup
     spawn_check_update(ui.as_weak(), Arc::clone(&latest_info), true);
 
-    // Manual update check
     {
         let ui_weak = ui.as_weak();
         let latest_info = Arc::clone(&latest_info);
@@ -109,12 +107,10 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Open GitHub Releases page
     ui.on_open_github_releases(|| {
         updater::open_url(updater::RELEASES_PAGE_URL);
     });
 
-    // Download & apply update
     {
         let ui_weak = ui.as_weak();
         let latest_info = Arc::clone(&latest_info);
@@ -193,7 +189,6 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Toggle blur
     {
         let ui_handle = ui.as_weak();
         let cfg_state = Arc::clone(&cfg_state);
@@ -209,7 +204,6 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Save Rule34 Auth
     {
         let ui_handle = ui.as_weak();
         let cfg_state = Arc::clone(&cfg_state);
@@ -224,12 +218,11 @@ async fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(u) = ui_handle.upgrade() {
-                u.set_status_text("Auth Rule34 disimpan di data/config.json.".into());
+                u.set_status_text("Auth Rule34 disimpan (kosong = otomatis Mode Web tanpa API).".into());
             }
         });
     }
 
-    // Save cookie
     {
         let ui_handle = ui.as_weak();
         let cfg_state = Arc::clone(&cfg_state);
@@ -258,7 +251,6 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Select site
     {
         let ui_handle = ui.as_weak();
         let search_gen = Arc::clone(&search_gen);
@@ -270,7 +262,7 @@ async fn main() -> Result<(), slint::PlatformError> {
                 let s = site.to_string();
                 let msg = match s.as_str() {
                     "rule34" | "pixiv" => format!("Tab {} aktif. Masukkan kata kunci lalu klik Cari.", s),
-                    _ => format!("Tab {} disiapkan (provider menyusul di v0.3.0).", s),
+                    _ => format!("Tab {} disiapkan (provider menyusul).", s),
                 };
                 u.set_status_text(msg.into());
                 u.set_results(ModelRc::from(Rc::new(VecModel::<CardData>::default())));
@@ -278,7 +270,6 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Search
     {
         let ui_handle = ui.as_weak();
         let http_state = Arc::clone(&http_state);
@@ -288,9 +279,14 @@ async fn main() -> Result<(), slint::PlatformError> {
             let site = u.get_active_site().to_string();
             let q = query.to_string();
             let p = (page.max(1)) as usize;
+            let pixiv_opts = PixivOptions {
+                mode: u.get_pixiv_mode().to_string(),
+                work_type: u.get_pixiv_type().to_string(),
+                order: u.get_pixiv_order().to_string(),
+            };
 
             if site != "rule34" && site != "pixiv" {
-                u.set_status_text(format!("Provider '{}' belum aktif di v0.2.1.", site).into());
+                u.set_status_text(format!("Provider '{}' belum aktif di v0.3.0.", site).into());
                 return;
             }
 
@@ -310,25 +306,29 @@ async fn main() -> Result<(), slint::PlatformError> {
             tokio::spawn(async move {
                 let res = match site.as_str() {
                     "rule34" => Rule34Provider.search(&http, &q, p).await,
-                    "pixiv" => PixivProvider.search(&http, &q, p).await,
-                    _ => Ok(vec![]),
+                    "pixiv" => PixivProvider.search_with_opts(&http, &q, p, &pixiv_opts).await,
+                    _ => Ok(providers::SearchResult { items: vec![], total: None, mode_note: String::new() }),
                 };
 
                 match res {
-                    Ok(items) => {
-                        let thumbs: Vec<(usize, String, String)> = items
+                    Ok(sr) => {
+                        let thumbs: Vec<(usize, String, String)> = sr.items
                             .iter()
                             .enumerate()
                             .map(|(i, it)| (i, it.site.clone(), it.thumb_url.clone()))
                             .collect();
-                        let count = items.len();
+                        let count = sr.items.len();
+                        let total_str = sr.total
+                            .map(|t| format!(" dari total {}", t))
+                            .unwrap_or_default();
+                        let mode_note = sr.mode_note;
                         let ui_for_list = ui_weak.clone();
                         let site_label = site.clone();
 
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(u) = ui_for_list.upgrade() {
                                 u.set_is_loading(false);
-                                let cards: Vec<CardData> = items
+                                let cards: Vec<CardData> = sr.items
                                     .into_iter()
                                     .map(|it| CardData {
                                         id: it.id.into(),
@@ -342,7 +342,10 @@ async fn main() -> Result<(), slint::PlatformError> {
                                     .collect();
                                 u.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
                                 u.set_status_text(
-                                    format!("Selesai: {} item dari {} (halaman {}). Memuat thumbnail...", count, site_label, p).into(),
+                                    format!(
+                                        "{} item{} • {} (hal {}, {}). Memuat thumbnail...",
+                                        count, total_str, site_label, p, mode_note
+                                    ).into(),
                                 );
                             }
                         });

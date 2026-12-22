@@ -11,7 +11,7 @@ export struct CardData {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.2.1 (Portable)";
+    title: "Santay v0.3.0 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -29,8 +29,13 @@ export component MainWindow inherits Window {
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
     in-out property <[CardData]> results: [];
 
+    // Pixiv filters
+    in-out property <string> pixiv-mode: "all";
+    in-out property <string> pixiv-type: "all";
+    in-out property <string> pixiv-order: "date_d";
+
     // Update properties
-    in-out property <string> current-version: "0.2.1";
+    in-out property <string> current-version: "0.3.0";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -43,7 +48,7 @@ export component MainWindow inherits Window {
     // Settings inputs
     in-out property <string> r34-user-id: "";
     in-out property <string> r34-api-key: "";
-    in-out property <string> setting-site: "nhentai";
+    in-out property <string> setting-site: "rule34";
     in-out property <string> setting-cookie: "";
     in-out property <string> setting-ua: "";
 
@@ -81,7 +86,6 @@ export component MainWindow inherits Window {
                             color: #8b90a0;
                         }
                     }
-                    // Bell icon button
                     Button {
                         text: root.update-available ? "🔔!" : "🔔";
                         width: 44px;
@@ -144,7 +148,7 @@ export component MainWindow inherits Window {
         // Main Area
         VerticalLayout {
             padding: 14px;
-            spacing: 10px;
+            spacing: 8px;
             horizontal-stretch: 1;
 
             // Search bar
@@ -173,6 +177,35 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // Pixiv Filter Bar
+            if root.active-site == "pixiv" && !root.show-settings && !root.show-update: HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Mode:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "All"; primary: root.pixiv-mode == "all"; clicked => { root.pixiv-mode = "all"; } }
+                Button { text: "Safe"; primary: root.pixiv-mode == "safe"; clicked => { root.pixiv-mode = "safe"; } }
+                Button { text: "R-18"; primary: root.pixiv-mode == "r18"; clicked => { root.pixiv-mode = "r18"; } }
+
+                Rectangle { width: 6px; }
+                Text { text: "Tipe:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "All"; primary: root.pixiv-type == "all"; clicked => { root.pixiv-type = "all"; } }
+                Button { text: "Illust"; primary: root.pixiv-type == "illust"; clicked => { root.pixiv-type = "illust"; } }
+                Button { text: "Manga"; primary: root.pixiv-type == "manga"; clicked => { root.pixiv-type = "manga"; } }
+
+                Rectangle { width: 6px; }
+                Button {
+                    text: root.pixiv-order == "date_d" ? "Urut: Terbaru" : "Urut: Terlama";
+                    clicked => {
+                        root.pixiv-order = root.pixiv-order == "date_d" ? "date" : "date_d";
+                    }
+                }
+
+                Rectangle { width: 6px; }
+                Button { text: "+500"; clicked => { root.search-query = (root.search-query == "" ? "500users入り" : root.search-query + " 500users入り"); } }
+                Button { text: "+1k"; clicked => { root.search-query = (root.search-query == "" ? "1000users入り" : root.search-query + " 1000users入り"); } }
+                Button { text: "+5k"; clicked => { root.search-query = (root.search-query == "" ? "5000users入り" : root.search-query + " 5000users入り"); } }
+                Button { text: "+10k"; clicked => { root.search-query = (root.search-query == "" ? "10000users入り" : root.search-query + " 10000users入り"); } }
+            }
+
             Text {
                 text: root.status-text;
                 color: #9aa0b2;
@@ -190,13 +223,7 @@ export component MainWindow inherits Window {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 10px;
-
-                            Text {
-                                text: "Pembaruan Aplikasi Santay";
-                                font-size: 16px;
-                                font-weight: 700;
-                                color: #eef0f6;
-                            }
+                            Text { text: "Pembaruan Aplikasi Santay"; font-size: 16px; font-weight: 700; color: #eef0f6; }
                             Text {
                                 text: "Versi saat ini: v" + root.current-version
                                     + (root.latest-version != "" ? ("   •   Versi terbaru: v" + root.latest-version) : "");
@@ -209,36 +236,17 @@ export component MainWindow inherits Window {
                                 color: root.update-available ? #5eb0ff : #9aa0b2;
                                 wrap: word-wrap;
                             }
-
-                            if root.update-downloading: VerticalLayout {
-                                spacing: 4px;
-                                ProgressIndicator {
-                                    progress: root.update-progress;
-                                    height: 12px;
-                                }
-                            }
-
+                            if root.update-downloading: ProgressIndicator { progress: root.update-progress; height: 12px; }
                             if root.update-changelog != "": Rectangle {
                                 background: #14161d;
                                 border-radius: 6px;
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text {
-                                        text: "Log Perubahan:";
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        color: #d6dae6;
-                                    }
-                                    Text {
-                                        text: root.update-changelog;
-                                        font-size: 12px;
-                                        color: #a3a9bc;
-                                        wrap: word-wrap;
-                                    }
+                                    Text { text: "Log Perubahan:"; font-size: 12px; font-weight: 600; color: #d6dae6; }
+                                    Text { text: root.update-changelog; font-size: 12px; color: #a3a9bc; wrap: word-wrap; }
                                 }
                             }
-
                             HorizontalLayout {
                                 spacing: 8px;
                                 Button {
@@ -275,7 +283,7 @@ export component MainWindow inherits Window {
                             padding: 14px;
                             spacing: 10px;
                             Text {
-                                text: "Autentikasi API Rule34 (Wajib untuk api.rule34.xxx)";
+                                text: "Rule34 API (Opsional — Kosongkan untuk Mode Web tanpa API Key)";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
@@ -283,19 +291,17 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text { text: "User ID:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Contoh: 1234567"; }
+                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Opsional (contoh: 1234567)"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text { text: "API Key:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Tempel API Key dari akun rule34.xxx"; }
+                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Opsional"; }
                             }
                             Button {
                                 text: "Simpan Auth Rule34";
                                 primary: true;
-                                clicked => {
-                                    root.save-r34-auth(root.r34-user-id, root.r34-api-key);
-                                }
+                                clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
                             }
                         }
                     }
@@ -307,7 +313,7 @@ export component MainWindow inherits Window {
                             padding: 14px;
                             spacing: 10px;
                             Text {
-                                text: "Import Cookie & User-Agent (Anti-Cloudflare / Pixiv PHPSESSID)";
+                                text: "Import Cookie Login & User-Agent (Rule34 / Pixiv PHPSESSID / Nhentai)";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
@@ -320,7 +326,7 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-cookie; placeholder-text: "cf_clearance=...; PHPSESSID=..."; }
+                                LineEdit { text <=> root.setting-cookie; placeholder-text: "user_id=...; pass_hash=... atau PHPSESSID=..."; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -330,9 +336,7 @@ export component MainWindow inherits Window {
                             Button {
                                 text: "Simpan Cookie (data/config.json)";
                                 primary: true;
-                                clicked => {
-                                    root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua);
-                                }
+                                clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
                             }
                         }
                     }
@@ -359,15 +363,11 @@ export component MainWindow inherits Window {
 
                             property <CardData> item: root.results[row * 5 + col];
 
-                            hover := TouchArea {
-                                width: 100%;
-                                height: 100%;
-                            }
+                            hover := TouchArea { width: 100%; height: 100%; }
 
                             VerticalLayout {
                                 padding: 6px;
                                 spacing: 4px;
-
                                 Rectangle {
                                     vertical-stretch: 1;
                                     border-radius: 6px;
@@ -380,7 +380,6 @@ export component MainWindow inherits Window {
                                         height: 100%;
                                         image-fit: cover;
                                     }
-
                                     if !item.has-thumb: Text {
                                         text: "Memuat...";
                                         color: #6b7280;
@@ -388,7 +387,6 @@ export component MainWindow inherits Window {
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
-
                                     if root.privacy-blur && !hover.has-hover: Rectangle {
                                         width: 100%;
                                         height: 100%;
@@ -403,7 +401,6 @@ export component MainWindow inherits Window {
                                         }
                                     }
                                 }
-
                                 Text {
                                     text: item.title;
                                     color: #eef0f6;
