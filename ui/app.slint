@@ -1,0 +1,222 @@
+﻿import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct CardData {
+    id: string,
+    title: string,
+    site: string,
+    tags: string,
+    url: string,
+}
+
+export component MainWindow inherits Window {
+    title: "Santay v0.1.0 (Portable)";
+    min-width: 1024px;
+    min-height: 640px;
+    preferred-width: 1200px;
+    preferred-height: 740px;
+    background: #121318;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+
+    in-out property <string> active-site: "rule34";
+    in-out property <string> search-query: "";
+    in-out property <int> current-page: 1;
+    in-out property <bool> privacy-blur: true;
+    in-out property <bool> is-loading: false;
+    in-out property <bool> show-settings: false;
+    in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
+    in-out property <[CardData]> results: [];
+
+    // Settings inputs
+    in-out property <string> setting-site: "nhentai";
+    in-out property <string> setting-cookie: "";
+    in-out property <string> setting-ua: "";
+
+    callback select-site(string);
+    callback do-search(string, int);
+    callback toggle-blur();
+    callback save-cookie(string, string, string);
+
+    HorizontalLayout {
+        // Sidebar
+        Rectangle {
+            width: 190px;
+            background: #181a21;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: "SANTAY";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: #e6e8f0;
+                }
+                Text {
+                    text: "v0.1.0 • Portable";
+                    font-size: 12px;
+                    color: #8b90a0;
+                }
+                Rectangle { height: 8px; }
+
+                for site in [
+                    { k: "rule34", label: "Rule34 (Aktif)" },
+                    { k: "pixiv", label: "Pixiv (Aktif)" },
+                    { k: "nhentai", label: "Nhentai (Soon)" },
+                    { k: "hitomi", label: "Hitomi (Soon)" },
+                    { k: "rule34video", label: "Rule34Video (Soon)" }
+                ]: Button {
+                    text: site.label;
+                    primary: root.active-site == site.k && !root.show-settings;
+                    clicked => {
+                        root.show-settings = false;
+                        root.active-site = site.k;
+                        root.current-page = 1;
+                        root.select-site(site.k);
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Button {
+                    text: root.privacy-blur ? "Blur: ON" : "Blur: OFF";
+                    clicked => { root.toggle-blur(); }
+                }
+                Button {
+                    text: "Pengaturan Cookie";
+                    primary: root.show-settings;
+                    clicked => { root.show-settings = !root.show-settings; }
+                }
+            }
+        }
+
+        // Main Area
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            horizontal-stretch: 1;
+
+            // Search bar
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    placeholder-text: "Cari tag atau kata kunci...";
+                    text <=> root.search-query;
+                    accepted => {
+                        root.current-page = 1;
+                        root.do-search(root.search-query, 1);
+                    }
+                }
+                Button {
+                    text: root.is-loading ? "Memuat..." : "Cari";
+                    enabled: !root.is-loading;
+                    primary: true;
+                    clicked => {
+                        root.current-page = 1;
+                        root.do-search(root.search-query, 1);
+                    }
+                }
+            }
+
+            Text {
+                text: root.status-text;
+                color: #9aa0b2;
+                font-size: 12px;
+            }
+
+            if root.show-settings: Rectangle {
+                background: #1d2029;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    Text {
+                        text: "Import Cookie & User-Agent (Cadangan Anti-Cloudflare)";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: #e6e8f0;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Situs:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
+                        LineEdit { text <=> root.setting-site; placeholder-text: "rule34 / pixiv / nhentai"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
+                        LineEdit { text <=> root.setting-cookie; placeholder-text: "cf_clearance=...; PHPSESSID=..."; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "User-Agent:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
+                        LineEdit { text <=> root.setting-ua; placeholder-text: "Kosongkan untuk default Edge 131"; }
+                    }
+                    Button {
+                        text: "Simpan Cookie (data/config.json)";
+                        primary: true;
+                        clicked => {
+                            root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua);
+                        }
+                    }
+                }
+            }
+
+            if !root.show-settings: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    for item in root.results: Rectangle {
+                        background: #1c1f28;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: #2b2f3d;
+                        min-height: 62px;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text {
+                                text: item.site + "  •  " + item.title;
+                                color: #eef0f6;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.privacy-blur ? "[Tags disembunyikan - matikan Blur untuk melihat]" : item.tags;
+                                color: #8f95a8;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pagination
+            if !root.show-settings: HorizontalLayout {
+                spacing: 10px;
+                alignment: center;
+                Button {
+                    text: "← Sebelumnya";
+                    enabled: root.current-page > 1 && !root.is-loading;
+                    clicked => {
+                        root.current-page -= 1;
+                        root.do-search(root.search-query, root.current-page);
+                    }
+                }
+                Text {
+                    text: "Halaman " + root.current-page;
+                    color: #d6dae6;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "Berikutnya →";
+                    enabled: !root.is-loading;
+                    clicked => {
+                        root.current-page += 1;
+                        root.do-search(root.search-query, root.current-page);
+                    }
+                }
+            }
+        }
+    }
+}

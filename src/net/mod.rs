@@ -1,0 +1,81 @@
+﻿use crate::config::AppConfig;
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, REFERER, USER_AGENT};
+use reqwest::Client;
+use std::time::Duration;
+
+#[derive(Clone)]
+pub struct HttpEngine {
+    client: Client,
+    cfg: AppConfig,
+}
+
+impl HttpEngine {
+    pub fn new(cfg: AppConfig) -> Self {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .cookie_store(true)
+            .build()
+            .expect("Failed to build HTTP client");
+        Self { client, cfg }
+    }
+
+    pub fn update_config(&mut self, cfg: AppConfig) {
+        self.cfg = cfg;
+    }
+
+    pub fn headers_for(&self, site_key: &str, referer: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        let ua = self
+            .cfg
+            .site_cookies
+            .get(site_key)
+            .map(|s| s.user_agent.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.cfg.default_user_agent);
+
+        if let Ok(v) = HeaderValue::from_str(ua) {
+            h.insert(USER_AGENT, v);
+        }
+        if let Ok(v) = HeaderValue::from_str(referer) {
+            h.insert(REFERER, v);
+        }
+        h.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json,text/html,application/xhtml+xml,*/*;q=0.8"),
+        );
+        h.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9,id;q=0.8"));
+
+        if let Some(sc) = self.cfg.site_cookies.get(site_key) {
+            if !sc.cookie_header.trim().is_empty() {
+                if let Ok(v) = HeaderValue::from_str(sc.cookie_header.trim()) {
+                    h.insert(COOKIE, v);
+                }
+            }
+        }
+        h
+    }
+
+    pub async fn get_text(&self, site_key: &str, url: &str, referer: &str) -> Result<String, String> {
+        let resp = self
+            .client
+            .get(url)
+            .headers(self.headers_for(site_key, referer))
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {}", e))?;
+
+        let status = resp.status();
+        if status.as_u16() == 403 || status.as_u16() == 405 {
+            return Err(format!(
+                "HTTP {} di {}. Coba masukkan cookie cf_clearance & User-Agent dari Edge di menu Pengaturan.",
+                status.as_u16(),
+                site_key
+            ));
+        }
+        if !status.is_success() {
+            return Err(format!("HTTP {} saat mengakses {}", status.as_u16(), site_key));
+        }
+
+        resp.text().await.map_err(|e| format!("Read error: {}", e))
+    }
+}
