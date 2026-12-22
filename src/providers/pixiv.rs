@@ -26,6 +26,7 @@ struct PixivItem {
     id: Option<String>,
     title: Option<String>,
     tags: Option<Vec<String>>,
+    url: Option<String>,
 }
 
 #[async_trait]
@@ -57,9 +58,10 @@ impl SiteProvider for PixivProvider {
                 let id = it.id.unwrap_or_default();
                 MediaItem {
                     source_url: format!("https://www.pixiv.net/artworks/{}", id),
+                    thumb_url: it.url.unwrap_or_default(),
                     id,
                     title: it.title.unwrap_or_else(|| "Pixiv Artwork".to_string()),
-                    site: "Pixiv".to_string(),
+                    site: "pixiv".to_string(),
                     tags: it.tags.unwrap_or_default().join(", "),
                 }
             })

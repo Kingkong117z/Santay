@@ -11,6 +11,7 @@ pub struct MediaItem {
     pub site: String,
     pub tags: String,
     pub source_url: String,
+    pub thumb_url: String,
 }
 
 #[async_trait]

@@ -3,17 +3,20 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SiteCookie {
     pub user_agent: String,
     pub cookie_header: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub privacy_blur: bool,
     pub items_per_page: usize,
     pub default_user_agent: String,
+    pub rule34_user_id: String,
+    pub rule34_api_key: String,
     pub site_cookies: HashMap<String, SiteCookie>,
 }
 
@@ -23,6 +26,8 @@ impl Default for AppConfig {
             privacy_blur: true,
             items_per_page: 20,
             default_user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0".to_string(),
+            rule34_user_id: String::new(),
+            rule34_api_key: String::new(),
             site_cookies: HashMap::new(),
         }
     }
@@ -37,6 +42,12 @@ pub fn app_dir() -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     let dir = app_dir().join("data");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn cache_dir() -> PathBuf {
+    let dir = app_dir().join("cache").join("thumbs");
     let _ = fs::create_dir_all(&dir);
     dir
 }

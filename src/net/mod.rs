@@ -23,6 +23,10 @@ impl HttpEngine {
         self.cfg = cfg;
     }
 
+    pub fn config(&self) -> &AppConfig {
+        &self.cfg
+    }
+
     pub fn headers_for(&self, site_key: &str, referer: &str) -> HeaderMap {
         let mut h = HeaderMap::new();
         let ua = self
@@ -41,7 +45,7 @@ impl HttpEngine {
         }
         h.insert(
             ACCEPT,
-            HeaderValue::from_static("application/json,text/html,application/xhtml+xml,*/*;q=0.8"),
+            HeaderValue::from_static("image/avif,image/webp,image/*,application/json,text/html,*/*;q=0.8"),
         );
         h.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9,id;q=0.8"));
 
@@ -77,5 +81,24 @@ impl HttpEngine {
         }
 
         resp.text().await.map_err(|e| format!("Read error: {}", e))
+    }
+
+    pub async fn get_bytes(&self, site_key: &str, url: &str, referer: &str) -> Result<Vec<u8>, String> {
+        let resp = self
+            .client
+            .get(url)
+            .headers(self.headers_for(site_key, referer))
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("Read bytes error: {}", e))
     }
 }
