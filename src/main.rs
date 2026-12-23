@@ -107,7 +107,79 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-        ui.on_open_rule34_browser(|| {
+            {
+        let ui_handle = ui.as_weak();
+        let cfg_state = Arc::clone(&cfg_state);
+        let http_state = Arc::clone(&http_state);
+        ui.on_login_rule34(move |user, pass| {
+            let u_name = user.trim().to_string();
+            let p_word = pass.to_string();
+            if u_name.is_empty() || p_word.is_empty() {
+                if let Some(u) = ui_handle.upgrade() {
+                    u.set_status_text("Isi Username dan Password Rule34 terlebih dahulu.".into());
+                }
+                return;
+            }
+            if let Some(u) = ui_handle.upgrade() {
+                u.set_status_text("Mencoba login ke Rule34...".into());
+            }
+            let http = http_state.lock().unwrap().clone();
+            let ui_res = ui_handle.clone();
+            let cfg_arc = Arc::clone(&cfg_state);
+            let http_arc = Arc::clone(&http_state);
+            tokio::spawn(async move {
+                let body = format!(
+                    "user={}&pass={}&submit=Log+in",
+                    urlencoding::encode(&u_name),
+                    urlencoding::encode(&p_word)
+                );
+                let res = http
+                    .post_form_cookies(
+                        "rule34",
+                        "https://rule34.xxx/index.php?page=account&s=login&code=00",
+                        "https://rule34.xxx/index.php?page=account&s=login",
+                        body,
+                    )
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(u) = ui_res.upgrade() else { return; };
+                    match res {
+                        Ok(cookie_str) if !cookie_str.is_empty() => {
+                            if let Ok(mut c) = cfg_arc.lock() {
+                                let ua = c
+                                    .site_cookies
+                                    .get("rule34")
+                                    .map(|s| s.user_agent.clone())
+                                    .unwrap_or_default();
+                                c.site_cookies.insert(
+                                    "rule34".to_string(),
+                                    SiteCookie {
+                                        user_agent: ua,
+                                        cookie_header: cookie_str.clone(),
+                                    },
+                                );
+                                save_config(&c);
+                                if let Ok(mut h) = http_arc.lock() {
+                                    h.update_config(c.clone());
+                                }
+                            }
+                            u.set_setting_site("rule34".into());
+                            u.set_setting_cookie(cookie_str.into());
+                            u.set_status_text("Login Rule34 berhasil! Cookie disimpan otomatis ke data/config.json.".into());
+                        }
+                        Ok(_) => {
+                            u.set_status_text("Login belum mendapat cookie (cek username/password atau captcha — gunakan tombol Buka Rule34 di Browser).".into());
+                        }
+                        Err(e) => {
+                            u.set_status_text(e.into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    ui.on_open_rule34_browser(|| {
         updater::open_url("https://rule34.xxx/index.php?page=account&s=options");
     });
 
@@ -371,10 +443,7 @@ async fn main() -> Result<(), slint::PlatformError> {
                                     .collect();
                                 u.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
                                 u.set_status_text(
-                                    format!(
-                                        if count > 0 { "{} item{} • {} (hal {}, {}). Memuat thumbnail..." } else { "{} item{} • {} (hal {}, {}). Tidak ada hasil lagi." },
-                                        count, total_str, site_label, p, mode_note
-                                    ).into(),
+                                    if count > 0 { format!("{} item{} • {} (hal {}, {}). Memuat thumbnail...", count, total_str, site_label, p, mode_note).into() } else { format!("0 item{} • {} (hal {}, {}). Tidak ada hasil lagi.", total_str, site_label, p, mode_note).into() },
                                 );
                             }
                         });

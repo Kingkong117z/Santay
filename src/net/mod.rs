@@ -109,4 +109,46 @@ impl HttpEngine {
             .map(|b| b.to_vec())
             .map_err(|e| format!("Read bytes error: {}", e))
     }
+
+    pub async fn post_form_cookies(
+        &self,
+        site_key: &str,
+        url: &str,
+        referer: &str,
+        body: String,
+    ) -> Result<String, String> {
+        let mut headers = self.headers_for(site_key, referer);
+        headers.insert(
+            reqwest::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+
+        let resp = self
+            .client
+            .post(url)
+            .headers(headers)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("Network error saat login: {}", e))?;
+
+        let status = resp.status();
+        let mut cookies = Vec::new();
+        for val in resp.headers().get_all(reqwest::header::SET_COOKIE).iter() {
+            if let Ok(s) = val.to_str() {
+                if let Some(pair) = s.split(';').next() {
+                    let trimmed = pair.trim();
+                    if !trimmed.is_empty() {
+                        cookies.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+
+        if !status.is_success() && !status.is_redirection() {
+            return Err(format!("Login gagal: HTTP {}", status.as_u16()));
+        }
+
+        Ok(cookies.join("; "))
+    }
 }

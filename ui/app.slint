@@ -100,6 +100,8 @@ export component MainWindow inherits Window {
 
     // Settings inputs
     in-out property <string> r34-user-id: "";
+    in-out property <string> r34-username: "";
+    in-out property <string> r34-password: "";
     in-out property <string> r34-api-key: "";
     in-out property <string> setting-site: "rule34";
     in-out property <string> setting-cookie: "";
@@ -111,6 +113,7 @@ export component MainWindow inherits Window {
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
     callback open-rule34-browser();
+    callback login-rule34(string, string);
     callback paste-cookie-from-clipboard();
     callback check-update();
     callback start-update();
@@ -440,10 +443,36 @@ export component MainWindow inherits Window {
                                     primary: true;
                                     clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
                                 }
+                                                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 34px;
+                                Text { text: "Username:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
+                                LineEdit { text <=> root.r34-username; placeholder-text: "Username rule34.xxx"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 34px;
+                                Text { text: "Password:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
+                                LineEdit {
+                                    text <=> root.r34-password;
+                                    input-type: InputType.password;
+                                    placeholder-text: "Password rule34.xxx";
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 36px;
+                                alignment: start;
+                                Button {
+                                    text: "Login di Aplikasi";
+                                    primary: true;
+                                    clicked => { root.login-rule34(root.r34-username, root.r34-password); }
+                                }
                                 Button {
                                     text: "Buka Rule34 di Browser";
                                     clicked => { root.open-rule34-browser(); }
                                 }
+                            }
                             }
                         }
                     }
@@ -601,4 +630,5 @@ export component MainWindow inherits Window {
         }
     }
 }
+
 
