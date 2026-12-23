@@ -252,8 +252,9 @@ Start-Process -FilePath '{exe}'
 }
 
 pub fn open_url(url: &str) {
-    let _ = Command::new("cmd")
-        .args(["/C", "start", "", url])
+    let _ = Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
 }
+
 

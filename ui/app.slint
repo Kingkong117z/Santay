@@ -64,7 +64,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.3.4 (Portable)";
+    title: "Santay v0.3.5 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -79,6 +79,7 @@ export component MainWindow inherits Window {
     in-out property <bool> is-loading: false;
     in-out property <bool> show-settings: false;
     in-out property <bool> show-update: false;
+    in-out property <bool> auth-busy: false;
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
     in-out property <[CardData]> results: [];
 
@@ -98,7 +99,7 @@ export component MainWindow inherits Window {
     in-out property <string> pixiv-order: "date_d";
 
     // Update properties
-    in-out property <string> current-version: "0.3.4";
+    in-out property <string> current-version: "0.3.5";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -122,7 +123,9 @@ export component MainWindow inherits Window {
     callback toggle-blur();
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
+    callback auto-login-site(string);
     callback open-rule34-browser();
+    callback open-pixiv-browser();
     callback smart-paste-rule34();
     callback smart-paste-pixiv();
     callback paste-cookie-from-clipboard();
@@ -412,6 +415,7 @@ export component MainWindow inherits Window {
                     spacing: 12px;
                     alignment: start;
 
+                    // Rule34 Card
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -421,50 +425,53 @@ export component MainWindow inherits Window {
                             padding: 16px;
                             spacing: 10px;
                             Text {
-                                text: "Rule34 API (Direkomendasikan — Hindari HTTP 403 Cloudflare)";
+                                text: "Rule34 — Login Otomatis (Tanpa F12 / Copy-Paste)";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
                             }
                             Text {
-                                text: "Web rule34.xxx memblokir login/pencarian langsung dari aplikasi (HTTP 403). Klik 'Buka api.rule34.xxx' untuk melihat cara ambil User ID & API Key dari akun kamu, lalu tempel di bawah.";
+                                text: "Klik tombol biru di bawah untuk membuka jendela login Edge portabel. Setelah login (dan klik Generate API Key jika belum ada), Santay otomatis menyimpan dan menutup jendela.";
                                 font-size: 12px;
                                 color: #9aa0b2;
                                 wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                height: 34px;
-                                Text { text: "User ID:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Contoh: 1234567"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 34px;
-                                Text { text: "API Key:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Tempel API Key Rule34"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
                                 height: 36px;
                                 alignment: start;
                                 Button {
-                                    text: "Simpan Auth Rule34";
+                                    text: root.auth-busy ? "Menunggu Login..." : "Login Otomatis via Browser (Rule34)";
                                     primary: true;
-                                    clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
-                                }
-                                Button {
-                                    text: "Tempel Otomatis (1-Klik)";
-                                    clicked => { root.smart-paste-rule34(); }
+                                    enabled: !root.auth-busy;
+                                    clicked => { root.auto-login-site("rule34"); }
                                 }
                                 Button {
                                     text: "Buka Halaman API Key";
                                     clicked => { root.open-rule34-browser(); }
                                 }
+                                Button {
+                                    text: "Tempel Manual (1-Klik)";
+                                    clicked => { root.smart-paste-rule34(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 32px;
+                                Text { text: "User ID:"; color: #c4c8d4; vertical-alignment: center; width: 70px; font-size: 12px; }
+                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Terisi otomatis setelah login"; }
+                                Text { text: "API Key:"; color: #c4c8d4; vertical-alignment: center; width: 65px; font-size: 12px; }
+                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Terisi otomatis setelah login"; }
+                                Button {
+                                    text: "Simpan";
+                                    width: 72px;
+                                    clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
+                                }
                             }
                         }
                     }
 
+                    // Pixiv Card
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -474,50 +481,57 @@ export component MainWindow inherits Window {
                             padding: 16px;
                             spacing: 10px;
                             Text {
-                                text: "Cookie Pixiv R-18 (PHPSESSID) & Nhentai";
+                                text: "Pixiv R-18 — Login Otomatis (Tanpa F12 / DevTools)";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
                             }
                             Text {
-                                text: "Untuk Pixiv R-18: isi Situs = 'pixiv' dan Cookie = 'PHPSESSID=...'. Ambil dari Edge (F12 → Application → Cookies → pixiv.net).";
+                                text: "Klik tombol biru di bawah untuk login ke Pixiv di jendela Edge portabel. Begitu login selesai, Santay otomatis mengambil PHPSESSID dan mengaktifkan mode R-18.";
                                 font-size: 12px;
                                 color: #9aa0b2;
                                 wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                height: 34px;
-                                Text { text: "Situs:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-site; placeholder-text: "pixiv / nhentai / rule34"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 34px;
-                                Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-cookie; placeholder-text: "PHPSESSID=..."; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 34px;
-                                Text { text: "User-Agent:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-ua; placeholder-text: "Kosongkan untuk default Edge 131"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
                                 height: 36px;
                                 alignment: start;
                                 Button {
-                                    text: "Simpan Cookie";
+                                    text: root.auth-busy ? "Menunggu Login..." : "Login Otomatis via Browser (Pixiv)";
                                     primary: true;
-                                    clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
+                                    enabled: !root.auth-busy;
+                                    clicked => { root.auto-login-site("pixiv"); }
                                 }
                                 Button {
-                                    text: "Tempel PHPSESSID Pixiv (1-Klik)";
+                                    text: "Buka Pixiv di Browser";
+                                    clicked => { root.open-pixiv-browser(); }
+                                }
+                                Button {
+                                    text: "Tempel PHPSESSID (1-Klik)";
                                     clicked => { root.smart-paste-pixiv(); }
                                 }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 32px;
+                                Text { text: "Situs:"; color: #c4c8d4; vertical-alignment: center; width: 70px; font-size: 12px; }
+                                LineEdit { text <=> root.setting-site; width: 110px; placeholder-text: "pixiv"; }
+                                Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 58px; font-size: 12px; }
+                                LineEdit { text <=> root.setting-cookie; placeholder-text: "Terisi otomatis setelah login"; }
                                 Button {
-                                    text: "Tempel Cookie Manual";
+                                    text: "Simpan";
+                                    width: 72px;
+                                    clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 32px;
+                                Text { text: "UA:"; color: #c4c8d4; vertical-alignment: center; width: 70px; font-size: 12px; }
+                                LineEdit { text <=> root.setting-ua; placeholder-text: "Kosongkan untuk default (otomatis terisi saat Login Otomatis)"; }
+                                Button {
+                                    text: "Tempel Cookie";
+                                    width: 116px;
                                     clicked => { root.paste-cookie-from-clipboard(); }
                                 }
                             }
@@ -528,7 +542,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 5-column thumbnail grid (click to open full image viewer)
+            // 5-column thumbnail grid
             if !root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
@@ -718,4 +732,3 @@ export component MainWindow inherits Window {
         }
     }
 }
-
