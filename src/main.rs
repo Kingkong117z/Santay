@@ -116,8 +116,102 @@ async fn main() -> Result<(), slint::PlatformError> {
     }
 
     
+        {
+        let ui_handle = ui.as_weak();
+        let cfg_state = Arc::clone(&cfg_state);
+        let http_state = Arc::clone(&http_state);
+        ui.on_smart_paste_rule34(move || {
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", "Get-Clipboard"])
+                .output();
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let Ok(o) = out else {
+                u.set_status_text("Gagal membaca clipboard.".into());
+                return;
+            };
+            let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if text.is_empty() {
+                u.set_status_text("Clipboard kosong. Copy dulu API Key & User ID dari Rule34.".into());
+                return;
+            }
+
+            let extract = |key: &str| -> Option<String> {
+                let needle = format!("{}=", key);
+                let idx = text.find(&needle)?;
+                let rest = &text[idx + needle.len()..];
+                let val: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .collect();
+                if val.is_empty() { None } else { Some(val) }
+            };
+
+            let uid = extract("user_id");
+            let akey = extract("api_key");
+
+            if let (Some(user_id), Some(api_key)) = (uid, akey) {
+                if let Ok(mut c) = cfg_state.lock() {
+                    c.rule34_user_id = user_id.clone();
+                    c.rule34_api_key = api_key.clone();
+                    save_config(&c);
+                    if let Ok(mut h) = http_state.lock() {
+                        h.update_config(c.clone());
+                    }
+                }
+                u.set_r34_user_id(user_id.into());
+                u.set_r34_api_key(api_key.into());
+                u.set_status_text("Berhasil! User ID & API Key Rule34 otomatis disimpan.".into());
+            } else {
+                u.set_status_text("Format tidak dikenali. Copy teks yang memuat 'api_key=...&user_id=...'. ".into());
+            }
+        });
+    }
+
+    {
+        let ui_handle = ui.as_weak();
+        let cfg_state = Arc::clone(&cfg_state);
+        let http_state = Arc::clone(&http_state);
+        ui.on_smart_paste_pixiv(move || {
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", "Get-Clipboard"])
+                .output();
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let Ok(o) = out else {
+                u.set_status_text("Gagal membaca clipboard.".into());
+                return;
+            };
+            let raw = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if raw.is_empty() {
+                u.set_status_text("Clipboard kosong. Copy nilai PHPSESSID dari Pixiv di Edge.".into());
+                return;
+            }
+            let cookie_val = if raw.contains("PHPSESSID=") {
+                raw
+            } else {
+                format!("PHPSESSID={}", raw)
+            };
+            if let Ok(mut c) = cfg_state.lock() {
+                let ua = c.site_cookies.get("pixiv").map(|s| s.user_agent.clone()).unwrap_or_default();
+                c.site_cookies.insert(
+                    "pixiv".to_string(),
+                    SiteCookie {
+                        user_agent: ua,
+                        cookie_header: cookie_val.clone(),
+                    },
+                );
+                save_config(&c);
+                if let Ok(mut h) = http_state.lock() {
+                    h.update_config(c.clone());
+                }
+            }
+            u.set_setting_site("pixiv".into());
+            u.set_setting_cookie(cookie_val.into());
+            u.set_status_text("Berhasil! Cookie PHPSESSID Pixiv otomatis disimpan. Mode R-18 siap dipakai.".into());
+        });
+    }
+
     ui.on_open_rule34_browser(|| {
-        updater::open_url("https://api.rule34.xxx/");
+        updater::open_url("https://rule34.xxx/index.php?page=account&s=options");
     });
 
     {
@@ -346,7 +440,11 @@ async fn main() -> Result<(), slint::PlatformError> {
                     key.clone(),
                     SiteCookie {
                         user_agent: ua.to_string(),
-                        cookie_header: cookie.to_string(),
+                        cookie_header: if key == "pixiv" && !cookie.trim().is_empty() && !cookie.contains("PHPSESSID=") {
+                            format!("PHPSESSID={}", cookie.trim())
+                        } else {
+                            cookie.trim().to_string()
+                        },
                     },
                 );
                 save_config(&c);
@@ -532,6 +630,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 

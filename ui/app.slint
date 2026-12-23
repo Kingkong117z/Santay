@@ -64,7 +64,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.3.3 (Portable)";
+    title: "Santay v0.3.4 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -98,7 +98,7 @@ export component MainWindow inherits Window {
     in-out property <string> pixiv-order: "date_d";
 
     // Update properties
-    in-out property <string> current-version: "0.3.3";
+    in-out property <string> current-version: "0.3.4";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -123,6 +123,8 @@ export component MainWindow inherits Window {
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
     callback open-rule34-browser();
+    callback smart-paste-rule34();
+    callback smart-paste-pixiv();
     callback paste-cookie-from-clipboard();
     callback check-update();
     callback start-update();
@@ -452,7 +454,11 @@ export component MainWindow inherits Window {
                                     clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
                                 }
                                 Button {
-                                    text: "Buka api.rule34.xxx";
+                                    text: "Tempel Otomatis (1-Klik)";
+                                    clicked => { root.smart-paste-rule34(); }
+                                }
+                                Button {
+                                    text: "Buka Halaman API Key";
                                     clicked => { root.open-rule34-browser(); }
                                 }
                             }
@@ -507,7 +513,11 @@ export component MainWindow inherits Window {
                                     clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
                                 }
                                 Button {
-                                    text: "Tempel Cookie dari Clipboard";
+                                    text: "Tempel PHPSESSID Pixiv (1-Klik)";
+                                    clicked => { root.smart-paste-pixiv(); }
+                                }
+                                Button {
+                                    text: "Tempel Cookie Manual";
                                     clicked => { root.paste-cookie-from-clipboard(); }
                                 }
                             }
@@ -708,3 +718,4 @@ export component MainWindow inherits Window {
         }
     }
 }
+
