@@ -57,9 +57,15 @@ impl PixivProvider {
             _ => "date_d",
         };
 
+        // Pixiv API mengembalikan ~60 karya per halaman (p=1 -> item 1..60).
+        // Petakan halaman UI (20 item/hal) ke halaman API Pixiv + offset.
+        let ui_page = page.max(1);
+        let api_page = (ui_page - 1) / 3 + 1;
+        let offset = ((ui_page - 1) % 3) * 20;
+
         let url = format!(
             "https://www.pixiv.net/ajax/search/artworks/{}?word={}&order={}&mode={}&p={}&type={}",
-            encoded, encoded, order, mode, page.max(1), work_type
+            encoded, encoded, order, mode, api_page, work_type
         );
         let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
         let parsed: PixivResponse = serde_json::from_str(&raw)
@@ -71,6 +77,7 @@ impl PixivProvider {
             .and_then(|m| m.data)
             .unwrap_or_default()
             .into_iter()
+            .skip(offset)
             .take(20)
             .map(|it| {
                 let id = it.id.unwrap_or_default();
@@ -95,7 +102,12 @@ impl PixivProvider {
         Ok(SearchResult {
             items,
             total,
-            mode_note: format!("{}/{}/{}", mode, work_type, if order == "date_d" { "terbaru" } else { "terlama" }),
+            mode_note: format!(
+                "{}/{}/{}",
+                mode,
+                work_type,
+                if order == "date_d" { "terbaru" } else { "terlama" }
+            ),
         })
     }
 }

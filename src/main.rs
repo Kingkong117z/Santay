@@ -107,6 +107,35 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+        ui.on_open_rule34_browser(|| {
+        updater::open_url("https://rule34.xxx/index.php?page=account&s=options");
+    });
+
+    {
+        let ui_handle = ui.as_weak();
+        ui.on_paste_cookie_from_clipboard(move || {
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", "Get-Clipboard"])
+                .output();
+            if let Some(u) = ui_handle.upgrade() {
+                match out {
+                    Ok(o) => {
+                        let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                        if !text.is_empty() {
+                            u.set_setting_cookie(text.into());
+                            u.set_status_text("Cookie ditempel dari clipboard. Klik 'Simpan Cookie'.".into());
+                        } else {
+                            u.set_status_text("Clipboard kosong.".into());
+                        }
+                    }
+                    Err(_) => {
+                        u.set_status_text("Gagal membaca clipboard.".into());
+                    }
+                }
+            }
+        });
+    }
+
     ui.on_open_github_releases(|| {
         updater::open_url(updater::RELEASES_PAGE_URL);
     });
@@ -343,7 +372,7 @@ async fn main() -> Result<(), slint::PlatformError> {
                                 u.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
                                 u.set_status_text(
                                     format!(
-                                        "{} item{} • {} (hal {}, {}). Memuat thumbnail...",
+                                        if count > 0 { "{} item{} • {} (hal {}, {}). Memuat thumbnail..." } else { "{} item{} • {} (hal {}, {}). Tidak ada hasil lagi." },
                                         count, total_str, site_label, p, mode_note
                                     ).into(),
                                 );
@@ -413,3 +442,4 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+

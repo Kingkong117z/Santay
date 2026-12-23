@@ -10,8 +10,61 @@ export struct CardData {
     has-thumb: bool,
 }
 
+component SiteButton inherits Rectangle {
+    in property <string> badge-text;
+    in property <color> badge-bg;
+    in property <color> badge-fg: #ffffff;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 6px;
+    background: root.active ? #2f80ed : (ta.has-hover ? #262a36 : #1e212b);
+    border-width: 1px;
+    border-color: root.active ? #5ea4ff : #2b3040;
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 5px;
+            background: root.badge-bg;
+            y: (parent.height - self.height) / 2;
+
+            Text {
+                text: root.badge-text;
+                color: root.badge-fg;
+                font-size: root.badge-text == "p" ? 14px : 9px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? #ffffff : #d8dce8;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component MainWindow inherits Window {
-    title: "Santay v0.3.1 (Portable)";
+    title: "Santay v0.3.2 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -35,7 +88,7 @@ export component MainWindow inherits Window {
     in-out property <string> pixiv-order: "date_d";
 
     // Update properties
-    in-out property <string> current-version: "0.3.1";
+    in-out property <string> current-version: "0.3.2";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -57,6 +110,8 @@ export component MainWindow inherits Window {
     callback toggle-blur();
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
+    callback open-rule34-browser();
+    callback paste-cookie-from-clipboard();
     callback check-update();
     callback start-update();
     callback open-github-releases();
@@ -64,7 +119,7 @@ export component MainWindow inherits Window {
     HorizontalLayout {
         // Sidebar
         Rectangle {
-            width: 196px;
+            width: 204px;
             background: #181a21;
             VerticalLayout {
                 padding: 12px;
@@ -89,6 +144,7 @@ export component MainWindow inherits Window {
                     Button {
                         text: root.update-available ? "🔔!" : "🔔";
                         width: 44px;
+                        height: 36px;
                         primary: root.update-available;
                         clicked => {
                             root.show-settings = false;
@@ -97,33 +153,89 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Rectangle { height: 6px; }
+                Rectangle { height: 4px; }
 
-                for site in [
-                    { k: "rule34", label: "Rule34 (Aktif)" },
-                    { k: "pixiv", label: "Pixiv (Aktif)" },
-                    { k: "nhentai", label: "Nhentai (Soon)" },
-                    { k: "hitomi", label: "Hitomi (Soon)" },
-                    { k: "rule34video", label: "Rule34Video (Soon)" }
-                ]: Button {
-                    text: site.label;
-                    primary: root.active-site == site.k && !root.show-settings && !root.show-update;
+                SiteButton {
+                    badge-text: "R34";
+                    badge-bg: #2e8b57;
+                    badge-fg: #eaffea;
+                    label: "Rule34 (Aktif)";
+                    active: root.active-site == "rule34" && !root.show-settings && !root.show-update;
                     clicked => {
                         root.show-settings = false;
                         root.show-update = false;
-                        root.active-site = site.k;
+                        root.active-site = "rule34";
                         root.current-page = 1;
-                        root.select-site(site.k);
+                        root.select-site("rule34");
+                    }
+                }
+
+                SiteButton {
+                    badge-text: "p";
+                    badge-bg: #0096fa;
+                    badge-fg: #ffffff;
+                    label: "Pixiv (Aktif)";
+                    active: root.active-site == "pixiv" && !root.show-settings && !root.show-update;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.active-site = "pixiv";
+                        root.current-page = 1;
+                        root.select-site("pixiv");
+                    }
+                }
+
+                SiteButton {
+                    badge-text: "NH";
+                    badge-bg: #ed2553;
+                    label: "Nhentai (Soon)";
+                    active: root.active-site == "nhentai" && !root.show-settings && !root.show-update;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.active-site = "nhentai";
+                        root.current-page = 1;
+                        root.select-site("nhentai");
+                    }
+                }
+
+                SiteButton {
+                    badge-text: "HT";
+                    badge-bg: #d97706;
+                    label: "Hitomi (Soon)";
+                    active: root.active-site == "hitomi" && !root.show-settings && !root.show-update;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.active-site = "hitomi";
+                        root.current-page = 1;
+                        root.select-site("hitomi");
+                    }
+                }
+
+                SiteButton {
+                    badge-text: "VID";
+                    badge-bg: #7c3aed;
+                    label: "Rule34Video (Soon)";
+                    active: root.active-site == "rule34video" && !root.show-settings && !root.show-update;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.active-site = "rule34video";
+                        root.current-page = 1;
+                        root.select-site("rule34video");
                     }
                 }
 
                 Rectangle { vertical-stretch: 1; }
 
                 Button {
+                    height: 34px;
                     text: root.privacy-blur ? "Blur: ON" : "Blur: OFF";
                     clicked => { root.toggle-blur(); }
                 }
                 Button {
+                    height: 34px;
                     text: root.update-available ? "Update Tersedia!" : "Cek Update";
                     primary: root.show-update || root.update-available;
                     clicked => {
@@ -135,6 +247,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 Button {
+                    height: 34px;
                     text: "Pengaturan";
                     primary: root.show-settings;
                     clicked => {
@@ -154,6 +267,7 @@ export component MainWindow inherits Window {
             // Search bar
             HorizontalLayout {
                 spacing: 8px;
+                height: 36px;
                 LineEdit {
                     placeholder-text: "Cari tag atau kata kunci...";
                     text <=> root.search-query;
@@ -165,6 +279,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 Button {
+                    width: 84px;
                     text: root.is-loading ? "Memuat..." : "Cari";
                     enabled: !root.is-loading;
                     primary: true;
@@ -180,6 +295,7 @@ export component MainWindow inherits Window {
             // Pixiv Filter Bar
             if root.active-site == "pixiv" && !root.show-settings && !root.show-update: HorizontalLayout {
                 spacing: 6px;
+                height: 32px;
                 Text { text: "Mode:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
                 Button { text: "All"; primary: root.pixiv-mode == "all"; clicked => { root.pixiv-mode = "all"; } }
                 Button { text: "Safe"; primary: root.pixiv-mode == "safe"; clicked => { root.pixiv-mode = "safe"; } }
@@ -217,9 +333,12 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 VerticalLayout {
                     spacing: 12px;
+                    alignment: start;
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #2b2f3d;
                         VerticalLayout {
                             padding: 16px;
                             spacing: 10px;
@@ -249,7 +368,8 @@ export component MainWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                height: 38px;
+                                height: 36px;
+                                alignment: start;
                                 Button {
                                     text: root.update-checking ? "Memeriksa..." : "Cek Ulang";
                                     enabled: !root.update-checking && !root.update-downloading;
@@ -272,38 +392,58 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Settings Panel
+            // Settings Panel (Compact & crisp)
             if root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     spacing: 12px;
+                    alignment: start;
 
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #2b2f3d;
                         VerticalLayout {
-                            padding: 14px;
+                            padding: 16px;
                             spacing: 10px;
                             Text {
-                                text: "Rule34 API (Opsional — Kosongkan untuk Mode Web tanpa API Key)";
+                                text: "Rule34 API / Login Cepat";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
                             }
+                            Text {
+                                text: "Kosongkan untuk Mode Web tanpa API Key, atau klik tombol di bawah untuk membuka halaman akun/API Rule34 di browser.";
+                                font-size: 12px;
+                                color: #9aa0b2;
+                                wrap: word-wrap;
+                            }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 34px;
                                 Text { text: "User ID:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
                                 LineEdit { text <=> root.r34-user-id; placeholder-text: "Opsional (contoh: 1234567)"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 34px;
                                 Text { text: "API Key:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
                                 LineEdit { text <=> root.r34-api-key; placeholder-text: "Opsional"; }
                             }
-                            Button {
-                                text: "Simpan Auth Rule34";
-                                primary: true;
-                                clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 36px;
+                                alignment: start;
+                                Button {
+                                    text: "Simpan Auth Rule34";
+                                    primary: true;
+                                    clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
+                                }
+                                Button {
+                                    text: "Buka Rule34 di Browser";
+                                    clicked => { root.open-rule34-browser(); }
+                                }
                             }
                         }
                     }
@@ -311,8 +451,10 @@ export component MainWindow inherits Window {
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #2b2f3d;
                         VerticalLayout {
-                            padding: 14px;
+                            padding: 16px;
                             spacing: 10px;
                             Text {
                                 text: "Import Cookie Login & User-Agent (Rule34 / Pixiv PHPSESSID / Nhentai)";
@@ -322,26 +464,40 @@ export component MainWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 34px;
                                 Text { text: "Situs:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
                                 LineEdit { text <=> root.setting-site; placeholder-text: "rule34 / pixiv / nhentai"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 34px;
                                 Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
                                 LineEdit { text <=> root.setting-cookie; placeholder-text: "user_id=...; pass_hash=... atau PHPSESSID=..."; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 34px;
                                 Text { text: "User-Agent:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
                                 LineEdit { text <=> root.setting-ua; placeholder-text: "Kosongkan untuk default Edge 131"; }
                             }
-                            Button {
-                                text: "Simpan Cookie (data/config.json)";
-                                primary: true;
-                                clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 36px;
+                                alignment: start;
+                                Button {
+                                    text: "Simpan Cookie";
+                                    primary: true;
+                                    clicked => { root.save-cookie(root.setting-site, root.setting-cookie, root.setting-ua); }
+                                }
+                                Button {
+                                    text: "Tempel Cookie dari Clipboard";
+                                    clicked => { root.paste-cookie-from-clipboard(); }
+                                }
                             }
                         }
                     }
+
+                    Rectangle { vertical-stretch: 1; }
                 }
             }
 
@@ -418,6 +574,7 @@ export component MainWindow inherits Window {
             // Pagination
             if !root.show-settings && !root.show-update: HorizontalLayout {
                 spacing: 10px;
+                height: 36px;
                 alignment: center;
                 Button {
                     text: "← Sebelumnya";
@@ -434,7 +591,7 @@ export component MainWindow inherits Window {
                 }
                 Button {
                     text: "Berikutnya →";
-                    enabled: !root.is-loading;
+                    enabled: !root.is-loading && root.results.length >= 20;
                     clicked => {
                         root.current-page += 1;
                         root.do-search(root.search-query, root.current-page);
@@ -444,4 +601,3 @@ export component MainWindow inherits Window {
         }
     }
 }
-
