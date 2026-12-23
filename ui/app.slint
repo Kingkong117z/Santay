@@ -504,7 +504,7 @@ export component MainWindow inherits Window {
             // 5-column thumbnail grid
             if !root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
-                viewport-width: self.visible-width;
+                content-width: self.visible-width;
                 VerticalLayout {
                     spacing: 10px;
                     for row in [0, 1, 2, 3]: HorizontalLayout {
@@ -601,3 +601,4 @@ export component MainWindow inherits Window {
         }
     }
 }
+
