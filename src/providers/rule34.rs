@@ -1,61 +1,260 @@
-﻿use super::{MediaItem, SearchResult, SiteProvider};
+﻿use super::{MediaItem, Rule34Options, SearchResult, SiteProvider, TagSuggestion};
 use crate::net::HttpEngine;
 use async_trait::async_trait;
-use serde::Deserialize;
+use serde_json::Value;
 
 pub struct Rule34Provider;
 
-#[derive(Debug, Deserialize)]
-struct R34Post {
-    id: u64,
-    tags: Option<String>,
-    file_url: Option<String>,
-    preview_url: Option<String>,
-    sample_url: Option<String>,
+fn val_to_string(v: &Value) -> String {
+    if let Some(s) = v.as_str() {
+        s.to_string()
+    } else if let Some(n) = v.as_u64() {
+        n.to_string()
+    } else if let Some(n) = v.as_i64() {
+        n.to_string()
+    } else {
+        String::new()
+    }
 }
 
-fn extract_attr(tag: &str, attr: &str) -> Option<String> {
-    let needle = format!("{}=\"", attr);
-    let start = tag.find(&needle)? + needle.len();
-    let rest = &tag[start..];
-    let end = rest.find('"')?;
-    Some(rest[..end].replace("&amp;", "&"))
+fn val_to_i64(v: &Value) -> i64 {
+    if let Some(n) = v.as_i64() {
+        n
+    } else if let Some(n) = v.as_u64() {
+        n as i64
+    } else if let Some(s) = v.as_str() {
+        s.parse::<i64>().unwrap_or(0)
+    } else {
+        0
+    }
 }
 
-fn parse_rule34_html(html: &str) -> Vec<MediaItem> {
-    let mut items = Vec::new();
-    let mut cursor = html;
+fn is_video_url(url: &str) -> bool {
+    let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    base.ends_with(".mp4") || base.ends_with(".webm") || base.ends_with(".mov")
+}
 
-    while let Some(pos) = cursor.find("class=\"thumb\"") {
-        let after = &cursor[pos..];
-        let block_end = after.find("</span>").unwrap_or(after.len().min(1200));
-        let block = &after[..block_end];
+fn compose_tags(raw_query: &str, opts: &Rule34Options) -> (String, String) {
+    let mut tokens: Vec<String> = raw_query
+        .split_whitespace()
+        .map(|s| s.to_string())
+        .collect();
 
-        let id = extract_attr(block, "id")
-            .unwrap_or_default()
-            .trim_start_matches('p')
-            .to_string();
+    tokens.retain(|t| {
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("sort:") {
+            return false;
+        }
+        if opts.rating != "all" && low.starts_with("rating:") {
+            return false;
+        }
+        if opts.media != "all" && (low == "video" || low == "-video") {
+            return false;
+        }
+        true
+    });
 
-        if !id.is_empty() && items.len() < 20 {
-            let mut thumb = extract_attr(block, "src").unwrap_or_default();
-            if thumb.starts_with("//") {
-                thumb = format!("https:{}", thumb);
-            }
-            let tags = extract_attr(block, "title").unwrap_or_default();
-            items.push(MediaItem {
-                title: format!("#{}", id),
-                source_url: format!("https://rule34.xxx/index.php?page=post&s=view&id={}", id),
-                id,
-                site: "rule34".to_string(),
-                tags,
-                thumb_url: thumb,
-            });
+    let sort_tag = match opts.sort.as_str() {
+        "score_desc" => "sort:score:desc",
+        "id_asc" => "sort:id:asc",
+        _ => "sort:id:desc",
+    };
+    tokens.push(sort_tag.to_string());
+
+    let rating_label = match opts.rating.as_str() {
+        "safe" => {
+            tokens.push("rating:safe".to_string());
+            "safe"
+        }
+        "questionable" => {
+            tokens.push("rating:questionable".to_string());
+            "quest"
+        }
+        "explicit" => {
+            tokens.push("rating:explicit".to_string());
+            "explicit"
+        }
+        _ => "all",
+    };
+
+    let media_label = match opts.media.as_str() {
+        "image" => {
+            tokens.push("-video".to_string());
+            "gambar"
+        }
+        "video" => {
+            tokens.push("video".to_string());
+            "video"
+        }
+        _ => "all",
+    };
+
+    let sort_label = match opts.sort.as_str() {
+        "score_desc" => "populer",
+        "id_asc" => "terlama",
+        _ => "terbaru",
+    };
+
+    let note = format!("{}/{}/{}", sort_label, rating_label, media_label);
+    (tokens.join(" "), note)
+}
+
+impl Rule34Provider {
+    pub async fn search_with_opts(
+        &self,
+        http: &HttpEngine,
+        query: &str,
+        page: usize,
+        opts: &Rule34Options,
+    ) -> Result<SearchResult, String> {
+        let cfg = http.config();
+        let has_api = !cfg.rule34_user_id.trim().is_empty() && !cfg.rule34_api_key.trim().is_empty();
+        if !has_api {
+            return Err("Rule34 belum terhubung. Klik 'Login Otomatis via Browser (Rule34)' di menu Pengaturan.".to_string());
         }
 
-        cursor = &after[block_end..];
-    }
+        let (composed, mode_note) = compose_tags(query, opts);
+        let encoded = urlencoding::encode(&composed);
+        let pid = page.saturating_sub(1);
+        let url = format!(
+            "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=20&pid={}&tags={}&user_id={}&api_key={}",
+            pid,
+            encoded,
+            urlencoding::encode(cfg.rule34_user_id.trim()),
+            urlencoding::encode(cfg.rule34_api_key.trim())
+        );
 
-    items
+        let raw = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed == "[]" {
+            return Ok(SearchResult {
+                items: vec![],
+                total: None,
+                mode_note,
+            });
+        }
+        if trimmed.contains("Missing authentication") {
+            return Err("Autentikasi Rule34 ditolak atau belum lengkap. Login ulang lewat menu Pengaturan.".to_string());
+        }
+
+        let parsed: Value = serde_json::from_str(trimmed)
+            .map_err(|e| format!("Gagal baca JSON Rule34: {}", e))?;
+
+        let Some(arr) = parsed.as_array() else {
+            return Err(format!("Respons Rule34 tidak terduga: {}", trimmed.chars().take(120).collect::<String>()));
+        };
+
+        let items = arr
+            .iter()
+            .filter_map(|p| {
+                let id = val_to_string(&p["id"]);
+                if id.is_empty() {
+                    return None;
+                }
+                let file_url = p["file_url"].as_str().unwrap_or("").to_string();
+                let sample_url = p["sample_url"].as_str().unwrap_or("").to_string();
+                let preview_url = p["preview_url"].as_str().unwrap_or("").to_string();
+                let tags = p["tags"].as_str().unwrap_or("").to_string();
+                let score = val_to_i64(&p["score"]);
+                let width = val_to_i64(&p["width"]);
+                let height = val_to_i64(&p["height"]);
+                let rating_short = match p["rating"].as_str().unwrap_or("") {
+                    "safe" | "s" => "S",
+                    "questionable" | "q" => "Q",
+                    "explicit" | "e" => "E",
+                    _ => "-",
+                };
+                let is_video = is_video_url(&file_url) || tags.split_whitespace().any(|t| t == "video");
+
+                let thumb_url = if !preview_url.is_empty() {
+                    preview_url.clone()
+                } else if !sample_url.is_empty() {
+                    sample_url.clone()
+                } else {
+                    file_url.clone()
+                };
+
+                let view_url = if is_video {
+                    if !preview_url.is_empty() {
+                        preview_url
+                    } else {
+                        sample_url
+                    }
+                } else if !sample_url.is_empty() {
+                    sample_url
+                } else {
+                    file_url.clone()
+                };
+
+                let download_url = if !file_url.is_empty() {
+                    file_url
+                } else {
+                    view_url.clone()
+                };
+
+                let meta = if is_video {
+                    format!("Video • Skor {} • {}", score, rating_short)
+                } else if width > 0 && height > 0 {
+                    format!("Skor {} • {} • {}x{}", score, rating_short, width, height)
+                } else {
+                    format!("Skor {} • {}", score, rating_short)
+                };
+
+                Some(MediaItem {
+                    title: format!("#{}", id),
+                    meta,
+                    source_url: format!("https://rule34.xxx/index.php?page=post&s=view&id={}", id),
+                    id,
+                    site: "rule34".to_string(),
+                    tags,
+                    thumb_url,
+                    view_url,
+                    download_url,
+                    is_video,
+                    page_count: 1,
+                })
+            })
+            .collect();
+
+        Ok(SearchResult {
+            items,
+            total: None,
+            mode_note,
+        })
+    }
+}
+
+pub async fn autocomplete(http: &HttpEngine, term: &str) -> Result<Vec<TagSuggestion>, String> {
+    let q = term.trim();
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let url = format!(
+        "https://api.rule34.xxx/autocomplete.php?q={}",
+        urlencoding::encode(q)
+    );
+    let raw = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
+    let parsed: Value = serde_json::from_str(raw.trim())
+        .map_err(|e| format!("Gagal baca autocomplete Rule34: {}", e))?;
+    let Some(arr) = parsed.as_array() else {
+        return Ok(vec![]);
+    };
+    Ok(arr
+        .iter()
+        .take(12)
+        .filter_map(|it| {
+            let value = it["value"].as_str()?.trim().to_string();
+            if value.is_empty() {
+                return None;
+            }
+            let label = it["label"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| value.clone());
+            Some(TagSuggestion { value, label })
+        })
+        .collect())
 }
 
 #[async_trait]
@@ -64,66 +263,6 @@ impl SiteProvider for Rule34Provider {
     fn display_name(&self) -> &'static str { "Rule34" }
 
     async fn search(&self, http: &HttpEngine, query: &str, page: usize) -> Result<SearchResult, String> {
-        let cfg = http.config();
-        let encoded = urlencoding::encode(query.trim());
-        let has_api = !cfg.rule34_user_id.trim().is_empty() && !cfg.rule34_api_key.trim().is_empty();
-
-        if has_api {
-            let pid = page.saturating_sub(1);
-            let url = format!(
-                "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=20&pid={}&tags={}&user_id={}&api_key={}",
-                pid,
-                encoded,
-                urlencoding::encode(cfg.rule34_user_id.trim()),
-                urlencoding::encode(cfg.rule34_api_key.trim())
-            );
-            let raw = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed == "[]" {
-                return Ok(SearchResult {
-                    items: vec![],
-                    total: Some(0),
-                    mode_note: "Mode API".to_string(),
-                });
-            }
-            let posts: Vec<R34Post> = serde_json::from_str(trimmed)
-                .map_err(|e| format!("Gagal parse JSON Rule34: {}", e))?;
-
-            let items = posts
-                .into_iter()
-                .map(|p| {
-                    let thumb = p.preview_url.or(p.sample_url).or_else(|| p.file_url.clone()).unwrap_or_default();
-                    MediaItem {
-                        id: p.id.to_string(),
-                        title: format!("#{}", p.id),
-                        site: "rule34".to_string(),
-                        tags: p.tags.unwrap_or_default(),
-                        source_url: p.file_url.unwrap_or_default(),
-                        thumb_url: thumb,
-                    }
-                })
-                .collect();
-
-            return Ok(SearchResult {
-                items,
-                total: None,
-                mode_note: "Mode API".to_string(),
-            });
-        }
-
-        // Mode Web HTML (tanpa API Key; opsional pakai cookie login di Pengaturan)
-        let pid = page.saturating_sub(1) * 42;
-        let url = format!(
-            "https://rule34.xxx/index.php?page=post&s=list&tags={}&pid={}",
-            encoded, pid
-        );
-        let html = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
-        let items = parse_rule34_html(&html);
-
-        Ok(SearchResult {
-            items,
-            total: None,
-            mode_note: "Mode Web (tanpa API)".to_string(),
-        })
+        self.search_with_opts(http, query, page, &Rule34Options::default()).await
     }
 }

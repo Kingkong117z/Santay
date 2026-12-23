@@ -3,11 +3,22 @@
 export struct CardData {
     id: string,
     title: string,
+    meta: string,
     site: string,
     tags: string,
     url: string,
+    thumb-url: string,
+    view-url: string,
+    download-url: string,
+    is-video: bool,
+    page-count: int,
     thumb: image,
     has-thumb: bool,
+}
+
+export struct TagSuggestion {
+    value: string,
+    label: string,
 }
 
 component SiteButton inherits Rectangle {
@@ -64,17 +75,19 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.3.5 (Portable)";
+    title: "Santay v0.4.0 (Portable)";
     min-width: 1024px;
     min-height: 640px;
-    preferred-width: 1240px;
-    preferred-height: 760px;
+    preferred-width: 1280px;
+    preferred-height: 780px;
     background: #121318;
     default-font-size: 13px;
 
     in-out property <string> active-site: "rule34";
     in-out property <string> search-query: "";
     in-out property <int> current-page: 1;
+    in-out property <int> total-pages: 0;
+    in-out property <string> jump-page-text: "1";
     in-out property <bool> privacy-blur: true;
     in-out property <bool> is-loading: false;
     in-out property <bool> show-settings: false;
@@ -82,24 +95,38 @@ export component MainWindow inherits Window {
     in-out property <bool> auth-busy: false;
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
     in-out property <[CardData]> results: [];
+    in-out property <[TagSuggestion]> tag-suggestions: [];
 
     // Lightbox Viewer
     in-out property <bool> viewer-open: false;
     in-out property <bool> viewer-loading: false;
+    in-out property <bool> viewer-save-busy: false;
+    in-out property <bool> viewer-is-video: false;
+    in-out property <int> viewer-page: 1;
+    in-out property <int> viewer-page-count: 1;
     in-out property <string> viewer-title: "";
+    in-out property <string> viewer-meta: "";
     in-out property <string> viewer-tags: "";
     in-out property <string> viewer-url: "";
     in-out property <string> viewer-status: "";
     in-out property <image> viewer-image;
     in-out property <bool> viewer-has-image: false;
 
+    // Rule34 filters
+    in-out property <string> r34-sort: "id_desc";
+    in-out property <string> r34-rating: "all";
+    in-out property <string> r34-media: "all";
+
     // Pixiv filters
     in-out property <string> pixiv-mode: "all";
     in-out property <string> pixiv-type: "all";
     in-out property <string> pixiv-order: "date_d";
+    in-out property <string> pixiv-s-mode: "s_tag";
+    in-out property <bool> pixiv-hide-ai: false;
+    in-out property <string> pixiv-users-filter: "";
 
     // Update properties
-    in-out property <string> current-version: "0.3.5";
+    in-out property <string> current-version: "0.4.0";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -118,7 +145,16 @@ export component MainWindow inherits Window {
 
     callback select-site(string);
     callback do-search(string, int);
+    callback jump-page(string);
+    callback fetch-suggestions(string);
+    callback apply-tag-suggestion(string);
+    callback clear-suggestions();
+    callback toggle-pixiv-users(string);
     callback open-item(CardData);
+    callback close-viewer();
+    callback viewer-change-page(int);
+    callback save-current-media();
+    callback open-download-folder();
     callback open-external-url(string);
     callback toggle-blur();
     callback save-cookie(string, string, string);
@@ -176,13 +212,15 @@ export component MainWindow inherits Window {
                     badge-text: "R34";
                     badge-bg: #2e8b57;
                     badge-fg: #eaffea;
-                    label: "Rule34 (API)";
+                    label: "Rule34 (Aktif)";
                     active: root.active-site == "rule34" && !root.show-settings && !root.show-update;
                     clicked => {
                         root.show-settings = false;
                         root.show-update = false;
                         root.active-site = "rule34";
                         root.current-page = 1;
+                        root.total-pages = 0;
+                        root.jump-page-text = "1";
                         root.select-site("rule34");
                     }
                 }
@@ -198,6 +236,8 @@ export component MainWindow inherits Window {
                         root.show-update = false;
                         root.active-site = "pixiv";
                         root.current-page = 1;
+                        root.total-pages = 0;
+                        root.jump-page-text = "1";
                         root.select-site("pixiv");
                     }
                 }
@@ -212,6 +252,7 @@ export component MainWindow inherits Window {
                         root.show-update = false;
                         root.active-site = "nhentai";
                         root.current-page = 1;
+                        root.total-pages = 0;
                         root.select-site("nhentai");
                     }
                 }
@@ -226,6 +267,7 @@ export component MainWindow inherits Window {
                         root.show-update = false;
                         root.active-site = "hitomi";
                         root.current-page = 1;
+                        root.total-pages = 0;
                         root.select-site("hitomi");
                     }
                 }
@@ -240,6 +282,7 @@ export component MainWindow inherits Window {
                         root.show-update = false;
                         root.active-site = "rule34video";
                         root.current-page = 1;
+                        root.total-pages = 0;
                         root.select-site("rule34video");
                     }
                 }
@@ -250,6 +293,11 @@ export component MainWindow inherits Window {
                     height: 34px;
                     text: root.privacy-blur ? "Blur: ON" : "Blur: OFF";
                     clicked => { root.toggle-blur(); }
+                }
+                Button {
+                    height: 34px;
+                    text: "Folder Download";
+                    clicked => { root.open-download-folder(); }
                 }
                 Button {
                     height: 34px;
@@ -278,21 +326,30 @@ export component MainWindow inherits Window {
         // Main Area
         VerticalLayout {
             padding: 14px;
-            spacing: 8px;
+            spacing: 7px;
             horizontal-stretch: 1;
 
+            // Search Bar + Saran Tag
             HorizontalLayout {
                 spacing: 8px;
                 height: 36px;
                 LineEdit {
-                    placeholder-text: "Cari tag atau kata kunci...";
+                    placeholder-text: root.active-site == "rule34"
+                        ? "Cari tag Rule34 (contoh: lumine_(genshin_impact))..."
+                        : "Cari kata kunci / tag Pixiv (contoh: lumine)...";
                     text <=> root.search-query;
                     accepted => {
                         root.show-settings = false;
                         root.show-update = false;
                         root.current-page = 1;
+                        root.jump-page-text = "1";
                         root.do-search(root.search-query, 1);
                     }
+                }
+                if root.active-site == "rule34" || root.active-site == "pixiv": Button {
+                    width: 96px;
+                    text: "Saran Tag";
+                    clicked => { root.fetch-suggestions(root.search-query); }
                 }
                 Button {
                     width: 84px;
@@ -303,38 +360,108 @@ export component MainWindow inherits Window {
                         root.show-settings = false;
                         root.show-update = false;
                         root.current-page = 1;
+                        root.jump-page-text = "1";
                         root.do-search(root.search-query, 1);
                     }
                 }
             }
 
-            if root.active-site == "pixiv" && !root.show-settings && !root.show-update: HorizontalLayout {
+            // Autocomplete suggestion chips
+            if root.tag-suggestions.length > 0 && !root.show-settings && !root.show-update: HorizontalLayout {
                 spacing: 6px;
-                height: 32px;
-                Text { text: "Mode:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
-                Button { text: "All"; primary: root.pixiv-mode == "all"; clicked => { root.pixiv-mode = "all"; } }
-                Button { text: "Safe"; primary: root.pixiv-mode == "safe"; clicked => { root.pixiv-mode = "safe"; } }
-                Button { text: "R-18"; primary: root.pixiv-mode == "r18"; clicked => { root.pixiv-mode = "r18"; } }
-
-                Rectangle { width: 6px; }
-                Text { text: "Tipe:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
-                Button { text: "All"; primary: root.pixiv-type == "all"; clicked => { root.pixiv-type = "all"; } }
-                Button { text: "Illust"; primary: root.pixiv-type == "illust"; clicked => { root.pixiv-type = "illust"; } }
-                Button { text: "Manga"; primary: root.pixiv-type == "manga"; clicked => { root.pixiv-type = "manga"; } }
-
-                Rectangle { width: 6px; }
-                Button {
-                    text: root.pixiv-order == "date_d" ? "Urut: Terbaru" : "Urut: Terlama";
-                    clicked => {
-                        root.pixiv-order = root.pixiv-order == "date_d" ? "date" : "date_d";
+                height: 44px;
+                ScrollView {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for sug in root.tag-suggestions: Button {
+                            height: 28px;
+                            text: sug.label;
+                            clicked => { root.apply-tag-suggestion(sug.value); }
+                        }
                     }
                 }
+                Button {
+                    width: 34px;
+                    height: 28px;
+                    text: "✕";
+                    clicked => { root.clear-suggestions(); }
+                }
+            }
 
-                Rectangle { width: 6px; }
-                Button { text: "+500"; clicked => { root.search-query = (root.search-query == "" ? "500users入り" : root.search-query + " 500users入り"); } }
-                Button { text: "+1k"; clicked => { root.search-query = (root.search-query == "" ? "1000users入り" : root.search-query + " 1000users入り"); } }
-                Button { text: "+5k"; clicked => { root.search-query = (root.search-query == "" ? "5000users入り" : root.search-query + " 5000users入り"); } }
-                Button { text: "+10k"; clicked => { root.search-query = (root.search-query == "" ? "10000users入り" : root.search-query + " 10000users入り"); } }
+            // Rule34 Filter Bar
+            if root.active-site == "rule34" && !root.show-settings && !root.show-update: HorizontalLayout {
+                spacing: 5px;
+                height: 30px;
+                alignment: start;
+                Text { text: "Urut:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "Terbaru"; primary: root.r34-sort == "id_desc"; clicked => { root.r34-sort = "id_desc"; } }
+                Button { text: "Populer"; primary: root.r34-sort == "score_desc"; clicked => { root.r34-sort = "score_desc"; } }
+                Button { text: "Terlama"; primary: root.r34-sort == "id_asc"; clicked => { root.r34-sort = "id_asc"; } }
+
+                Rectangle { width: 8px; }
+                Text { text: "Rating:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "All"; primary: root.r34-rating == "all"; clicked => { root.r34-rating = "all"; } }
+                Button { text: "S"; primary: root.r34-rating == "safe"; clicked => { root.r34-rating = "safe"; } }
+                Button { text: "Q"; primary: root.r34-rating == "questionable"; clicked => { root.r34-rating = "questionable"; } }
+                Button { text: "E"; primary: root.r34-rating == "explicit"; clicked => { root.r34-rating = "explicit"; } }
+
+                Rectangle { width: 8px; }
+                Text { text: "Media:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "All"; primary: root.r34-media == "all"; clicked => { root.r34-media = "all"; } }
+                Button { text: "Gambar"; primary: root.r34-media == "image"; clicked => { root.r34-media = "image"; } }
+                Button { text: "Video"; primary: root.r34-media == "video"; clicked => { root.r34-media = "video"; } }
+            }
+
+            // Pixiv Filter Bar (2 compact rows)
+            if root.active-site == "pixiv" && !root.show-settings && !root.show-update: VerticalLayout {
+                spacing: 5px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    height: 30px;
+                    alignment: start;
+                    Text { text: "Mode:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                    Button { text: "All"; primary: root.pixiv-mode == "all"; clicked => { root.pixiv-mode = "all"; } }
+                    Button { text: "Safe"; primary: root.pixiv-mode == "safe"; clicked => { root.pixiv-mode = "safe"; } }
+                    Button { text: "R-18"; primary: root.pixiv-mode == "r18"; clicked => { root.pixiv-mode = "r18"; } }
+
+                    Rectangle { width: 8px; }
+                    Text { text: "Tipe:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                    Button { text: "All"; primary: root.pixiv-type == "all"; clicked => { root.pixiv-type = "all"; } }
+                    Button { text: "Illust"; primary: root.pixiv-type == "illust"; clicked => { root.pixiv-type = "illust"; } }
+                    Button { text: "Manga"; primary: root.pixiv-type == "manga"; clicked => { root.pixiv-type = "manga"; } }
+
+                    Rectangle { width: 8px; }
+                    Button {
+                        text: root.pixiv-order == "date_d" ? "Urut: Terbaru" : "Urut: Terlama";
+                        clicked => {
+                            root.pixiv-order = root.pixiv-order == "date_d" ? "date" : "date_d";
+                        }
+                    }
+                    Button {
+                        text: root.pixiv-hide-ai ? "AI: Sembunyi" : "AI: Tampil";
+                        primary: root.pixiv-hide-ai;
+                        clicked => { root.pixiv-hide-ai = !root.pixiv-hide-ai; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    height: 30px;
+                    alignment: start;
+                    Text { text: "Cocok:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                    Button { text: "Tag"; primary: root.pixiv-s-mode == "s_tag"; clicked => { root.pixiv-s-mode = "s_tag"; } }
+                    Button { text: "Tag Persis"; primary: root.pixiv-s-mode == "s_tag_full"; clicked => { root.pixiv-s-mode = "s_tag_full"; } }
+                    Button { text: "Judul/Desc"; primary: root.pixiv-s-mode == "s_tc"; clicked => { root.pixiv-s-mode = "s_tc"; } }
+
+                    Rectangle { width: 8px; }
+                    Text { text: "Populer:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                    Button { text: "500"; primary: root.pixiv-users-filter == "500"; clicked => { root.toggle-pixiv-users("500"); } }
+                    Button { text: "1k"; primary: root.pixiv-users-filter == "1000"; clicked => { root.toggle-pixiv-users("1000"); } }
+                    Button { text: "5k"; primary: root.pixiv-users-filter == "5000"; clicked => { root.toggle-pixiv-users("5000"); } }
+                    Button { text: "10k"; primary: root.pixiv-users-filter == "10000"; clicked => { root.toggle-pixiv-users("10000"); } }
+                    Button { text: "50k"; primary: root.pixiv-users-filter == "50000"; clicked => { root.toggle-pixiv-users("50000"); } }
+                }
             }
 
             Text {
@@ -408,14 +535,13 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Settings Panel
+            // Settings Panel (tidak diubah agar login Rule34 & Pixiv tetap aman)
             if root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     spacing: 12px;
                     alignment: start;
 
-                    // Rule34 Card
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -471,7 +597,6 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Pixiv Card
                     Rectangle {
                         background: #1d2029;
                         border-radius: 8px;
@@ -542,7 +667,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 5-column thumbnail grid
+            // 5-column thumbnail grid (20 item/halaman)
             if !root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
@@ -552,7 +677,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         for col in [0, 1, 2, 3, 4]: Rectangle {
                             horizontal-stretch: 1;
-                            height: 220px;
+                            height: 238px;
                             visible: (row * 5 + col) < root.results.length;
                             background: #1c1f28;
                             border-radius: 8px;
@@ -573,7 +698,7 @@ export component MainWindow inherits Window {
 
                             VerticalLayout {
                                 padding: 6px;
-                                spacing: 4px;
+                                spacing: 3px;
                                 Rectangle {
                                     vertical-stretch: 1;
                                     border-radius: 6px;
@@ -606,11 +731,50 @@ export component MainWindow inherits Window {
                                             vertical-alignment: center;
                                         }
                                     }
+                                    if item.is-video: Rectangle {
+                                        x: 6px;
+                                        y: 6px;
+                                        width: 34px;
+                                        height: 18px;
+                                        border-radius: 4px;
+                                        background: #7c3aeddd;
+                                        Text {
+                                            text: "VID";
+                                            color: #ffffff;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if item.page-count > 1: Rectangle {
+                                        x: parent.width - 42px;
+                                        y: 6px;
+                                        width: 36px;
+                                        height: 18px;
+                                        border-radius: 4px;
+                                        background: #0096faee;
+                                        Text {
+                                            text: item.page-count + "p";
+                                            color: #ffffff;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                 }
                                 Text {
                                     text: item.title;
                                     color: #eef0f6;
                                     font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.meta;
+                                    color: #8f96aa;
+                                    font-size: 11px;
                                     overflow: elide;
                                 }
                             }
@@ -619,9 +783,9 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Pagination
+            // Pagination + Jump to Page
             if !root.show-settings && !root.show-update: HorizontalLayout {
-                spacing: 10px;
+                spacing: 8px;
                 height: 36px;
                 alignment: center;
                 Button {
@@ -629,19 +793,34 @@ export component MainWindow inherits Window {
                     enabled: root.current-page > 1 && !root.is-loading;
                     clicked => {
                         root.current-page -= 1;
+                        root.jump-page-text = "" + root.current-page;
                         root.do-search(root.search-query, root.current-page);
                     }
                 }
                 Text {
-                    text: "Halaman " + root.current-page;
+                    text: root.total-pages > 0
+                        ? ("Halaman " + root.current-page + " / " + root.total-pages)
+                        : ("Halaman " + root.current-page);
                     color: #d6dae6;
                     vertical-alignment: center;
                 }
+                LineEdit {
+                    width: 58px;
+                    text <=> root.jump-page-text;
+                    accepted => { root.jump-page(root.jump-page-text); }
+                }
+                Button {
+                    width: 48px;
+                    text: "Go";
+                    enabled: !root.is-loading;
+                    clicked => { root.jump-page(root.jump-page-text); }
+                }
                 Button {
                     text: "Berikutnya →";
-                    enabled: !root.is-loading && root.results.length >= 20;
+                    enabled: !root.is-loading && (root.total-pages > 0 ? root.current-page < root.total-pages : root.results.length >= 20);
                     clicked => {
                         root.current-page += 1;
+                        root.jump-page-text = "" + root.current-page;
                         root.do-search(root.search-query, root.current-page);
                     }
                 }
@@ -658,14 +837,14 @@ export component MainWindow inherits Window {
         TouchArea {
             width: 100%;
             height: 100%;
-            clicked => { root.viewer-open = false; }
+            clicked => { root.close-viewer(); }
         }
 
         Rectangle {
-            width: parent.width - 80px;
-            height: parent.height - 60px;
-            x: 40px;
-            y: 30px;
+            width: parent.width - 72px;
+            height: parent.height - 52px;
+            x: 36px;
+            y: 26px;
             background: #171922;
             border-radius: 10px;
             border-width: 1px;
@@ -676,7 +855,7 @@ export component MainWindow inherits Window {
 
             VerticalLayout {
                 padding: 14px;
-                spacing: 10px;
+                spacing: 8px;
 
                 HorizontalLayout {
                     spacing: 8px;
@@ -691,13 +870,36 @@ export component MainWindow inherits Window {
                         overflow: elide;
                     }
                     Button {
+                        text: root.viewer-save-busy ? "Menyimpan..." : "Simpan File";
+                        enabled: !root.viewer-save-busy;
+                        clicked => { root.save-current-media(); }
+                    }
+                    Button {
                         text: "Buka di Browser";
                         clicked => { root.open-external-url(root.viewer-url); }
                     }
                     Button {
                         text: "Tutup ✕";
                         primary: true;
-                        clicked => { root.viewer-open = false; }
+                        clicked => { root.close-viewer(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 20px;
+                    Text {
+                        text: root.viewer-meta;
+                        color: #c2c8da;
+                        font-size: 12px;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if root.viewer-status != "": Text {
+                        text: root.viewer-status;
+                        color: #63b3ff;
+                        font-size: 12px;
+                        overflow: elide;
                     }
                 }
 
@@ -714,19 +916,68 @@ export component MainWindow inherits Window {
                         image-fit: contain;
                     }
                     if !root.viewer-has-image: Text {
-                        text: root.viewer-status != "" ? root.viewer-status : "Memuat gambar asli...";
+                        text: root.viewer-status != "" ? root.viewer-status : "Memuat gambar...";
                         color: #9aa0b2;
                         font-size: 13px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
+                    if root.viewer-is-video: Rectangle {
+                        x: 12px;
+                        y: 12px;
+                        width: 185px;
+                        height: 26px;
+                        border-radius: 6px;
+                        background: #7c3aedee;
+                        Text {
+                            text: "VIDEO (MP4/WebM)";
+                            color: #ffffff;
+                            font-size: 11px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
 
-                Text {
-                    text: root.viewer-tags;
-                    color: #9aa0b2;
-                    font-size: 12px;
-                    wrap: word-wrap;
+                if root.viewer-page-count > 1: HorizontalLayout {
+                    spacing: 10px;
+                    height: 32px;
+                    alignment: center;
+                    Button {
+                        text: "← Hal Sebelumnya";
+                        enabled: root.viewer-page > 1 && !root.viewer-loading;
+                        clicked => { root.viewer-change-page(root.viewer-page - 1); }
+                    }
+                    Text {
+                        text: "Halaman " + root.viewer-page + " / " + root.viewer-page-count;
+                        color: #d6dae6;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        text: "Hal Berikutnya →";
+                        enabled: root.viewer-page < root.viewer-page-count && !root.viewer-loading;
+                        clicked => { root.viewer-change-page(root.viewer-page + 1); }
+                    }
+                }
+
+                Rectangle {
+                    height: 54px;
+                    background: #12141b;
+                    border-radius: 6px;
+                    ScrollView {
+                        content-width: self.visible-width;
+                        VerticalLayout {
+                            padding: 6px;
+                            Text {
+                                text: root.viewer-tags;
+                                color: #9aa0b2;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
                 }
             }
         }
