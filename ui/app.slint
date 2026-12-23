@@ -11,7 +11,7 @@ export struct CardData {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.3.0 (Portable)";
+    title: "Santay v0.3.1 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -35,7 +35,7 @@ export component MainWindow inherits Window {
     in-out property <string> pixiv-order: "date_d";
 
     // Update properties
-    in-out property <string> current-version: "0.3.0";
+    in-out property <string> current-version: "0.3.1";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -249,6 +249,7 @@ export component MainWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
+                                height: 38px;
                                 Button {
                                     text: root.update-checking ? "Memeriksa..." : "Cek Ulang";
                                     enabled: !root.update-checking && !root.update-downloading;
@@ -267,6 +268,7 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                    Rectangle { vertical-stretch: 1; }
                 }
             }
 
@@ -442,3 +444,4 @@ export component MainWindow inherits Window {
         }
     }
 }
+

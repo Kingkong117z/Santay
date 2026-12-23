@@ -75,7 +75,11 @@ pub async fn check_latest() -> Result<UpdateInfo, String> {
         .map_err(|e| format!("Gagal cek update: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("GitHub API HTTP {}", resp.status().as_u16()));
+        let code = resp.status().as_u16();
+        if code == 404 {
+            return Err("Rilis tidak ditemukan (HTTP 404). Pastikan repo GitHub 'Santay' berstatus Public dan sudah memiliki rilis di tab Releases.".to_string());
+        }
+        return Err(format!("GitHub API HTTP {}", code));
     }
 
     let rel: GhRelease = resp
@@ -252,3 +256,4 @@ pub fn open_url(url: &str) {
         .args(["/C", "start", "", url])
         .spawn();
 }
+
