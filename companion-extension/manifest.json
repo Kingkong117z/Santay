@@ -1,0 +1,23 @@
+﻿{
+  "manifest_version": 3,
+  "name": "Santay Auth Bridge",
+  "version": "1.0.0",
+  "description": "Kirim sesi login Rule34 & Pixiv dari Edge utama ke Santay dalam 1 klik.",
+  "permissions": ["cookies"],
+  "host_permissions": [
+    "https://rule34.xxx/*",
+    "https://www.pixiv.net/*",
+    "https://pixiv.net/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Kirim Sesi ke Santay",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

@@ -1,6 +1,7 @@
 ﻿#![windows_subsystem = "windows"]
 
 mod auth_bridge;
+mod local_bridge;
 mod config;
 mod net;
 mod providers;
@@ -160,7 +161,7 @@ fn run_search(
     };
 
     if site != "rule34" && site != "pixiv" {
-        u.set_status_text(format!("Provider '{}' belum aktif di v0.4.0.", site).into());
+        u.set_status_text(format!("Provider '{}' belum aktif di v0.4.1.", site).into());
         return;
     }
 
@@ -397,6 +398,75 @@ async fn main() -> Result<(), slint::PlatformError> {
     }
 
     spawn_check_update(ui.as_weak(), Arc::clone(&latest_info), true);
+
+    {
+        let ui_weak = ui.as_weak();
+        let cfg_arc = Arc::clone(&cfg_state);
+        let http_arc = Arc::clone(&http_state);
+        local_bridge::start_server(move |payload| {
+            let site = payload.site.trim().to_ascii_lowercase();
+            let msg = {
+                let mut c = cfg_arc.lock().map_err(|_| "Gagal akses config.".to_string())?;
+                if site == "rule34" {
+                    let uid = payload.rule34_user_id.trim().to_string();
+                    let akey = payload.rule34_api_key.trim().to_string();
+                    c.rule34_user_id = uid.clone();
+                    c.rule34_api_key = akey.clone();
+                    if !payload.cookie_header.trim().is_empty() || !payload.user_agent.trim().is_empty() {
+                        c.site_cookies.insert(
+                            "rule34".to_string(),
+                            SiteCookie {
+                                user_agent: payload.user_agent.trim().to_string(),
+                                cookie_header: payload.cookie_header.trim().to_string(),
+                            },
+                        );
+                    }
+                    save_config(&c);
+                    if let Ok(mut h) = http_arc.lock() {
+                        h.update_config(c.clone());
+                    }
+                    let ui_u = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = ui_u.upgrade() {
+                            u.set_r34_user_id(uid.into());
+                            u.set_r34_api_key(akey.into());
+                            u.set_status_text("Sesi Rule34 diterima dari Edge Bridge!".into());
+                        }
+                    });
+                    "Sesi Rule34 berhasil dikirim ke Santay.".to_string()
+                } else if site == "pixiv" {
+                    let ck = payload.cookie_header.trim().to_string();
+                    let ua = payload.user_agent.trim().to_string();
+                    c.site_cookies.insert(
+                        "pixiv".to_string(),
+                        SiteCookie {
+                            user_agent: ua.clone(),
+                            cookie_header: ck.clone(),
+                        },
+                    );
+                    save_config(&c);
+                    if let Ok(mut h) = http_arc.lock() {
+                        h.update_config(c.clone());
+                    }
+                    let ui_u = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = ui_u.upgrade() {
+                            u.set_setting_site("pixiv".into());
+                            u.set_setting_cookie(ck.into());
+                            if !ua.is_empty() {
+                                u.set_setting_ua(ua.into());
+                            }
+                            u.set_status_text("Sesi Pixiv diterima dari Edge Bridge! Mode R-18 siap.".into());
+                        }
+                    });
+                    "Sesi Pixiv berhasil dikirim ke Santay.".to_string()
+                } else {
+                    return Err("Situs tidak didukung.".to_string());
+                }
+            };
+            Ok(msg)
+        });
+    }
 
     {
         let ui_weak = ui.as_weak();
@@ -1117,3 +1187,4 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+

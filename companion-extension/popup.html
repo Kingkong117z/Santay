@@ -1,0 +1,122 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Santay Auth Bridge</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 316px;
+      margin: 0;
+      padding: 14px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      color: #e6e8f0;
+      background: #121318;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .title { font-size: 15px; font-weight: 700; }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #2b2f3d;
+      color: #a9b0c2;
+    }
+    .badge.ok { background: #164e32; color: #7ef2ae; }
+    .badge.off { background: #4c1d24; color: #ff99a8; }
+    .card {
+      background: #1d2029;
+      border: 1px solid #2b2f3d;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border: 1px solid #353b4d;
+      border-radius: 6px;
+      background: #262a36;
+      color: #e6e8f0;
+      cursor: pointer;
+    }
+    button:hover { background: #313748; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .primary {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 10px;
+      font-size: 13px;
+      border-color: #5ea4ff;
+      background: #2f80ed;
+      color: #ffffff;
+    }
+    .primary:hover { background: #3a8bf7; }
+    .sub { font-size: 12px; color: #9aa0b2; }
+    .status {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #181a21;
+      border: 1px solid #2b2f3d;
+      font-size: 12px;
+      line-height: 1.4;
+      color: #c4c8d4;
+      min-height: 36px;
+      white-space: pre-line;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="title">Santay Auth Bridge</div>
+    <span id="conn" class="badge">Mengecek...</span>
+  </div>
+
+  <button id="sendAll" class="primary">Kirim Rule34 &amp; Pixiv (1-Klik)</button>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <strong>Rule34</strong>
+        <div class="sub">Ambil User ID + API Key</div>
+      </div>
+      <div class="row">
+        <button id="openR34">Buka Key</button>
+        <button id="sendR34">Kirim</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <strong>Pixiv</strong>
+        <div class="sub">Ambil PHPSESSID (R-18)</div>
+      </div>
+      <div class="row">
+        <button id="openPixiv">Buka Web</button>
+        <button id="sendPixiv">Kirim</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="status" class="status">Siap. Pastikan Santay.exe sudah terbuka.</div>
+  <script src="popup.js"></script>
+</body>
+</html>
