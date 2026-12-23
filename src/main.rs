@@ -16,6 +16,14 @@ use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
 
+fn decode_to_slint_image_max(bytes: &[u8], max_dim: u32) -> Option<Image> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let scaled = img.thumbnail(max_dim, max_dim).to_rgba8();
+    let (w, h) = scaled.dimensions();
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(scaled.as_raw(), w, h);
+    Some(Image::from_rgba8(buf))
+}
+
 fn decode_to_slint_image(bytes: &[u8]) -> Option<Image> {
     let img = image::load_from_memory(bytes).ok()?;
     let thumb = img.thumbnail(360, 360).to_rgba8();
@@ -180,7 +188,7 @@ async fn main() -> Result<(), slint::PlatformError> {
     }
 
     ui.on_open_rule34_browser(|| {
-        updater::open_url("https://rule34.xxx/index.php?page=account&s=options");
+        updater::open_url("https://api.rule34.xxx/");
     });
 
     {
@@ -205,6 +213,77 @@ async fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+
+        ui.on_open_external_url(|url| {
+        let u = url.to_string();
+        if !u.trim().is_empty() {
+            updater::open_url(&u);
+        }
+    });
+
+    {
+        let ui_handle = ui.as_weak();
+        let http_state = Arc::clone(&http_state);
+        ui.on_open_item(move |card| {
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let site = card.site.to_string();
+            let id = card.id.to_string();
+            let src_url = card.url.to_string();
+
+            u.set_viewer_open(true);
+            u.set_viewer_loading(true);
+            u.set_viewer_has_image(card.has_thumb);
+            if card.has_thumb {
+                u.set_viewer_image(card.thumb.clone());
+            }
+            u.set_viewer_title(card.title.clone());
+            u.set_viewer_tags(card.tags.clone());
+            u.set_viewer_url(card.url.clone());
+            u.set_viewer_status("Memuat gambar resolusi besar...".into());
+
+            let http = http_state.lock().unwrap().clone();
+            let ui_weak = ui_handle.clone();
+
+            tokio::spawn(async move {
+                let img_url_res = if site == "pixiv" {
+                    providers::pixiv::fetch_full_image_url(&http, &id).await
+                } else {
+                    Ok(src_url)
+                };
+
+                let result = match img_url_res {
+                    Ok(full_url) => {
+                        let referer = match site.as_str() {
+                            "pixiv" => "https://www.pixiv.net/",
+                            "rule34" => "https://rule34.xxx/",
+                            _ => "",
+                        };
+                        http.get_bytes(&site, &full_url, referer).await
+                    }
+                    Err(e) => Err(e),
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(u) = ui_weak.upgrade() else { return; };
+                    u.set_viewer_loading(false);
+                    match result {
+                        Ok(bytes) => {
+                            if let Some(img) = decode_to_slint_image_max(&bytes, 1400) {
+                                u.set_viewer_image(img);
+                                u.set_viewer_has_image(true);
+                                u.set_viewer_status("".into());
+                            } else {
+                                u.set_viewer_status("Gagal menampilkan format gambar ini.".into());
+                            }
+                        }
+                        Err(e) => {
+                            u.set_viewer_status(format!("Gagal muat gambar besar: {}", e).into());
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -391,6 +470,19 @@ async fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
 
+                        if site == "pixiv" && pixiv_opts.mode == "r18" {
+                let has_sess = http_state
+                    .lock()
+                    .ok()
+                    .and_then(|h| h.config().site_cookies.get("pixiv").cloned())
+                    .map(|c| c.cookie_header.contains("PHPSESSID="))
+                    .unwrap_or(false);
+                if !has_sess {
+                    u.set_status_text("Mode R-18 Pixiv wajib cookie PHPSESSID. Isi di menu Pengaturan (Situs: pixiv).".into());
+                    return;
+                }
+            }
+
             let my_gen = {
                 let mut g = search_gen.lock().unwrap();
                 *g += 1;
@@ -511,5 +603,6 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 

@@ -64,7 +64,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.3.2 (Portable)";
+    title: "Santay v0.3.3 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1240px;
@@ -82,13 +82,23 @@ export component MainWindow inherits Window {
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
     in-out property <[CardData]> results: [];
 
+    // Lightbox Viewer
+    in-out property <bool> viewer-open: false;
+    in-out property <bool> viewer-loading: false;
+    in-out property <string> viewer-title: "";
+    in-out property <string> viewer-tags: "";
+    in-out property <string> viewer-url: "";
+    in-out property <string> viewer-status: "";
+    in-out property <image> viewer-image;
+    in-out property <bool> viewer-has-image: false;
+
     // Pixiv filters
     in-out property <string> pixiv-mode: "all";
     in-out property <string> pixiv-type: "all";
     in-out property <string> pixiv-order: "date_d";
 
     // Update properties
-    in-out property <string> current-version: "0.3.2";
+    in-out property <string> current-version: "0.3.3";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -100,20 +110,19 @@ export component MainWindow inherits Window {
 
     // Settings inputs
     in-out property <string> r34-user-id: "";
-    in-out property <string> r34-username: "";
-    in-out property <string> r34-password: "";
     in-out property <string> r34-api-key: "";
-    in-out property <string> setting-site: "rule34";
+    in-out property <string> setting-site: "pixiv";
     in-out property <string> setting-cookie: "";
     in-out property <string> setting-ua: "";
 
     callback select-site(string);
     callback do-search(string, int);
+    callback open-item(CardData);
+    callback open-external-url(string);
     callback toggle-blur();
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
     callback open-rule34-browser();
-    callback login-rule34(string, string);
     callback paste-cookie-from-clipboard();
     callback check-update();
     callback start-update();
@@ -162,7 +171,7 @@ export component MainWindow inherits Window {
                     badge-text: "R34";
                     badge-bg: #2e8b57;
                     badge-fg: #eaffea;
-                    label: "Rule34 (Aktif)";
+                    label: "Rule34 (API)";
                     active: root.active-site == "rule34" && !root.show-settings && !root.show-update;
                     clicked => {
                         root.show-settings = false;
@@ -267,7 +276,6 @@ export component MainWindow inherits Window {
             spacing: 8px;
             horizontal-stretch: 1;
 
-            // Search bar
             HorizontalLayout {
                 spacing: 8px;
                 height: 36px;
@@ -295,7 +303,6 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Pixiv Filter Bar
             if root.active-site == "pixiv" && !root.show-settings && !root.show-update: HorizontalLayout {
                 spacing: 6px;
                 height: 32px;
@@ -329,6 +336,7 @@ export component MainWindow inherits Window {
                 text: root.status-text;
                 color: #9aa0b2;
                 font-size: 12px;
+                wrap: word-wrap;
             }
 
             // Update Panel
@@ -395,7 +403,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Settings Panel (Compact & crisp)
+            // Settings Panel
             if root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
@@ -411,13 +419,13 @@ export component MainWindow inherits Window {
                             padding: 16px;
                             spacing: 10px;
                             Text {
-                                text: "Rule34 API / Login Cepat";
+                                text: "Rule34 API (Direkomendasikan — Hindari HTTP 403 Cloudflare)";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
                             }
                             Text {
-                                text: "Kosongkan untuk Mode Web tanpa API Key, atau klik tombol di bawah untuk membuka halaman akun/API Rule34 di browser.";
+                                text: "Web rule34.xxx memblokir login/pencarian langsung dari aplikasi (HTTP 403). Klik 'Buka api.rule34.xxx' untuk melihat cara ambil User ID & API Key dari akun kamu, lalu tempel di bawah.";
                                 font-size: 12px;
                                 color: #9aa0b2;
                                 wrap: word-wrap;
@@ -426,13 +434,13 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 height: 34px;
                                 Text { text: "User ID:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Opsional (contoh: 1234567)"; }
+                                LineEdit { text <=> root.r34-user-id; placeholder-text: "Contoh: 1234567"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
                                 height: 34px;
                                 Text { text: "API Key:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Opsional"; }
+                                LineEdit { text <=> root.r34-api-key; placeholder-text: "Tempel API Key Rule34"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -443,36 +451,10 @@ export component MainWindow inherits Window {
                                     primary: true;
                                     clicked => { root.save-r34-auth(root.r34-user-id, root.r34-api-key); }
                                 }
-                                                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 34px;
-                                Text { text: "Username:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.r34-username; placeholder-text: "Username rule34.xxx"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 34px;
-                                Text { text: "Password:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit {
-                                    text <=> root.r34-password;
-                                    input-type: InputType.password;
-                                    placeholder-text: "Password rule34.xxx";
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 36px;
-                                alignment: start;
                                 Button {
-                                    text: "Login di Aplikasi";
-                                    primary: true;
-                                    clicked => { root.login-rule34(root.r34-username, root.r34-password); }
-                                }
-                                Button {
-                                    text: "Buka Rule34 di Browser";
+                                    text: "Buka api.rule34.xxx";
                                     clicked => { root.open-rule34-browser(); }
                                 }
-                            }
                             }
                         }
                     }
@@ -486,22 +468,28 @@ export component MainWindow inherits Window {
                             padding: 16px;
                             spacing: 10px;
                             Text {
-                                text: "Import Cookie Login & User-Agent (Rule34 / Pixiv PHPSESSID / Nhentai)";
+                                text: "Cookie Pixiv R-18 (PHPSESSID) & Nhentai";
                                 font-size: 14px;
                                 font-weight: 600;
                                 color: #e6e8f0;
+                            }
+                            Text {
+                                text: "Untuk Pixiv R-18: isi Situs = 'pixiv' dan Cookie = 'PHPSESSID=...'. Ambil dari Edge (F12 → Application → Cookies → pixiv.net).";
+                                font-size: 12px;
+                                color: #9aa0b2;
+                                wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
                                 height: 34px;
                                 Text { text: "Situs:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-site; placeholder-text: "rule34 / pixiv / nhentai"; }
+                                LineEdit { text <=> root.setting-site; placeholder-text: "pixiv / nhentai / rule34"; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
                                 height: 34px;
                                 Text { text: "Cookie:"; color: #c4c8d4; vertical-alignment: center; width: 90px; }
-                                LineEdit { text <=> root.setting-cookie; placeholder-text: "user_id=...; pass_hash=... atau PHPSESSID=..."; }
+                                LineEdit { text <=> root.setting-cookie; placeholder-text: "PHPSESSID=..."; }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -530,7 +518,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 5-column thumbnail grid
+            // 5-column thumbnail grid (click to open full image viewer)
             if !root.show-settings && !root.show-update: ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
@@ -550,7 +538,14 @@ export component MainWindow inherits Window {
 
                             property <CardData> item: root.results[row * 5 + col];
 
-                            hover := TouchArea { width: 100%; height: 100%; }
+                            hover := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.open-item(item);
+                                }
+                            }
 
                             VerticalLayout {
                                 padding: 6px;
@@ -629,6 +624,87 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    // Lightbox Viewer Overlay
+    if root.viewer-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #0a0b10e8;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.viewer-open = false; }
+        }
+
+        Rectangle {
+            width: parent.width - 80px;
+            height: parent.height - 60px;
+            x: 40px;
+            y: 30px;
+            background: #171922;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #2f3547;
+            clip: true;
+
+            TouchArea { width: 100%; height: 100%; }
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 34px;
+                    Text {
+                        text: root.viewer-title;
+                        color: #eef0f6;
+                        font-size: 14px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: "Buka di Browser";
+                        clicked => { root.open-external-url(root.viewer-url); }
+                    }
+                    Button {
+                        text: "Tutup ✕";
+                        primary: true;
+                        clicked => { root.viewer-open = false; }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: #0f1117;
+                    border-radius: 8px;
+                    clip: true;
+
+                    if root.viewer-has-image: Image {
+                        source: root.viewer-image;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: contain;
+                    }
+                    if !root.viewer-has-image: Text {
+                        text: root.viewer-status != "" ? root.viewer-status : "Memuat gambar asli...";
+                        color: #9aa0b2;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.viewer-tags;
+                    color: #9aa0b2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
 }
-
-

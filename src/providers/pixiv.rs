@@ -121,3 +121,31 @@ impl SiteProvider for PixivProvider {
         self.search_with_opts(http, query, page, &PixivOptions::default()).await
     }
 }
+
+#[derive(Debug, Deserialize)]
+struct PixivIllustDetail {
+    body: Option<PixivDetailBody>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PixivDetailBody {
+    urls: Option<PixivDetailUrls>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PixivDetailUrls {
+    regular: Option<String>,
+    original: Option<String>,
+}
+
+pub async fn fetch_full_image_url(http: &HttpEngine, id: &str) -> Result<String, String> {
+    let url = format!("https://www.pixiv.net/ajax/illust/{}", id);
+    let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
+    let parsed: PixivIllustDetail = serde_json::from_str(&raw)
+        .map_err(|e| format!("Gagal baca detail Pixiv: {}", e))?;
+    parsed
+        .body
+        .and_then(|b| b.urls)
+        .and_then(|u| u.regular.or(u.original))
+        .ok_or_else(|| "URL gambar besar Pixiv tidak ditemukan.".to_string())
+}
