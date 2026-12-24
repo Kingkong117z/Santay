@@ -1387,19 +1387,20 @@ async fn main() -> Result<(), slint::PlatformError> {
                 tokio::spawn(async move {
                     match providers::pixiv::fetch_user_bookmarks(&http, 1).await {
                         Ok(sr) => {
-                            let cards: Vec<CardData> = sr.items.into_iter()
+                            let items: Vec<_> = sr.items.into_iter()
                                 .filter(|it| (media == "all") || (media == "video" && (it.is_video || it.is_animated)) || (media == "image" && !it.is_video))
                                 .filter(|it| q.is_empty() || it.title.to_lowercase().contains(&q) || it.tags.to_lowercase().contains(&q))
-                                .map(|it| CardData {
-                                    id: it.id.into(), title: it.title.into(), meta: it.meta.into(), site: it.site.into(),
-                                    tags: it.tags.into(), url: it.source_url.into(), thumb_url: it.thumb_url.into(),
-                                    view_url: it.view_url.into(), download_url: it.download_url.into(),
-                                    is_video: it.is_video, is_animated: it.is_animated, page_count: it.page_count as i32,
-                                    thumb: Image::default(), has_thumb: false,
-                                }).collect();
-                            let n = cards.len();
+                                .collect();
+                            let n = items.len();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = ui_w.upgrade() {
+                                    let cards: Vec<CardData> = items.into_iter().map(|it| CardData {
+                                        id: it.id.into(), title: it.title.into(), meta: it.meta.into(), site: it.site.into(),
+                                        tags: it.tags.into(), url: it.source_url.into(), thumb_url: it.thumb_url.into(),
+                                        view_url: it.view_url.into(), download_url: it.download_url.into(),
+                                        is_video: it.is_video, is_animated: it.is_animated, page_count: it.page_count as i32,
+                                        thumb: Image::default(), has_thumb: false,
+                                    }).collect();
                                     w.set_is_loading(false);
                                     w.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
                                     w.set_status_text(format!("{} item koleksi akun online.", n).into());
@@ -1714,6 +1715,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 
