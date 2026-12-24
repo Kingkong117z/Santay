@@ -119,7 +119,7 @@ impl Rule34Provider {
         let encoded = urlencoding::encode(&composed);
         let pid = page.saturating_sub(1);
         let url = format!(
-            "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=20&pid={}&tags={}&user_id={}&api_key={}",
+            "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=42&pid={}&tags={}&user_id={}&api_key={}",
             pid,
             encoded,
             urlencoding::encode(cfg.rule34_user_id.trim()),
@@ -261,3 +261,4 @@ pub async fn resolve_best_tag(http: &HttpEngine, term: &str) -> Option<String> {
     let list = autocomplete(http, term).await.ok()?;
     list.into_iter().next().map(|s| s.value)
 }
+

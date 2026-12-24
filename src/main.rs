@@ -202,7 +202,7 @@ fn run_search(
     };
 
     if site != "rule34" && site != "pixiv" {
-        u.set_status_text(format!("Provider '{}' belum aktif di v0.5.0.", site).into());
+        u.set_status_text(format!("Provider '{}' belum aktif di v0.5.1.", site).into());
         return;
     }
 
@@ -236,22 +236,45 @@ fn run_search(
 
     tokio::spawn(async move {
         let mut effective_query = query.clone();
-        if site == "rule34" && auto_tag && !effective_query.trim().is_empty() && !effective_query.contains(' ') && !effective_query.contains(':') {
-            if let Some(best) = providers::rule34::resolve_best_tag(&http, &effective_query).await {
-                effective_query = best;
+        if site == "rule34" && auto_tag && !effective_query.trim().is_empty() {
+            let mut resolved_tokens = Vec::new();
+            for raw_tok in effective_query.split_whitespace() {
+                let low = raw_tok.to_ascii_lowercase();
+                if low.starts_with('-') || low.contains(':') || raw_tok.contains('*') {
+                    resolved_tokens.push(raw_tok.to_string());
+                    continue;
+                }
+                if let Some(best) = providers::rule34::resolve_best_tag(&http, raw_tok).await {
+                    resolved_tokens.push(best);
+                } else {
+                    resolved_tokens.push(raw_tok.to_string());
+                }
+            }
+            if !resolved_tokens.is_empty() {
+                effective_query = resolved_tokens.join(" ");
             }
         }
         if site == "pixiv" && auto_jp && !effective_query.trim().is_empty() && effective_query.is_ascii() {
             let parts: Vec<&str> = effective_query.split_whitespace().collect();
+            let users_tags: Vec<String> = parts.iter().copied().filter(|t| t.ends_with("users入り")).map(|s| s.to_string()).collect();
             let base: Vec<&str> = parts.iter().copied().filter(|t| !t.ends_with("users入り")).collect();
-            if base.len() == 1 {
-                if let Some(jp) = providers::pixiv::resolve_jp_tag(&http, base[0]).await {
-                    let mut out = vec![jp];
-                    for t in parts.iter().copied().filter(|t| t.ends_with("users入り")) {
-                        out.push(t.to_string());
+            if !base.is_empty() {
+                let phrase = base.join(" ");
+                let mut out = if let Some(jp_phrase) = providers::pixiv::resolve_jp_tag(&http, &phrase).await {
+                    vec![jp_phrase]
+                } else {
+                    let mut per_word = Vec::new();
+                    for w in base {
+                        if let Some(jp) = providers::pixiv::resolve_jp_tag(&http, w).await {
+                            per_word.push(jp);
+                        } else {
+                            per_word.push(w.to_string());
+                        }
                     }
-                    effective_query = out.join(" ");
-                }
+                    per_word
+                };
+                out.extend(users_tags);
+                effective_query = out.join(" ");
             }
         }
         let res = match site.as_str() {
@@ -423,7 +446,7 @@ fn load_viewer_page(
             u.set_viewer_loading(false);
             match res {
                                 Ok(bytes) => {
-                    if media_player::is_gif_url(&view_url) {
+                    if media_player::is_gif_url(&view_url) || media_player::is_gif_bytes(&bytes) {
                         if let Some(frames) = media_player::decode_gif_frames(&bytes, 1000) {
                             let first_img = frames[0].to_slint_image();
                             u.set_viewer_image(first_img);
@@ -1565,6 +1588,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 

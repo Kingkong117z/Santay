@@ -51,3 +51,7 @@ pub fn is_gif_url(url: &str) -> bool {
     let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     base.ends_with(".gif")
 }
+
+pub fn is_gif_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a")
+}
