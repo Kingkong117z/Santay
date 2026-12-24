@@ -11,6 +11,7 @@ export struct CardData {
     view-url: string,
     download-url: string,
     is-video: bool,
+    is-animated: bool,
     page-count: int,
     thumb: image,
     has-thumb: bool,
@@ -75,7 +76,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.4.1 (Portable)";
+    title: "Santay v0.4.2 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1280px;
@@ -102,6 +103,7 @@ export component MainWindow inherits Window {
     in-out property <bool> viewer-loading: false;
     in-out property <bool> viewer-save-busy: false;
     in-out property <bool> viewer-is-video: false;
+    in-out property <bool> viewer-is-animated: false;
     in-out property <int> viewer-page: 1;
     in-out property <int> viewer-page-count: 1;
     in-out property <string> viewer-title: "";
@@ -116,6 +118,7 @@ export component MainWindow inherits Window {
     in-out property <string> r34-sort: "id_desc";
     in-out property <string> r34-rating: "all";
     in-out property <string> r34-media: "all";
+    in-out property <string> r34-ai: "all";
 
     // Pixiv filters
     in-out property <string> pixiv-mode: "all";
@@ -124,9 +127,11 @@ export component MainWindow inherits Window {
     in-out property <string> pixiv-s-mode: "s_tag";
     in-out property <bool> pixiv-hide-ai: false;
     in-out property <string> pixiv-users-filter: "";
+    in-out property <string> pixiv-stats-sort: "none";
+    in-out property <int> pixiv-min-stat: 0;
 
     // Update properties
-    in-out property <string> current-version: "0.4.1";
+    in-out property <string> current-version: "0.4.2";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -154,6 +159,7 @@ export component MainWindow inherits Window {
     callback close-viewer();
     callback viewer-change-page(int);
     callback save-current-media();
+    callback play-current-media();
     callback open-download-folder();
     callback open-external-url(string);
     callback toggle-blur();
@@ -412,6 +418,13 @@ export component MainWindow inherits Window {
                 Button { text: "All"; primary: root.r34-media == "all"; clicked => { root.r34-media = "all"; } }
                 Button { text: "Gambar"; primary: root.r34-media == "image"; clicked => { root.r34-media = "image"; } }
                 Button { text: "Video"; primary: root.r34-media == "video"; clicked => { root.r34-media = "video"; } }
+                Button { text: "GIF"; primary: root.r34-media == "gif"; clicked => { root.r34-media = "gif"; } }
+
+                Rectangle { width: 8px; }
+                Text { text: "AI:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                Button { text: "All"; primary: root.r34-ai == "all"; clicked => { root.r34-ai = "all"; } }
+                Button { text: "No AI"; primary: root.r34-ai == "hide"; clicked => { root.r34-ai = "hide"; } }
+                Button { text: "Only AI"; primary: root.r34-ai == "only"; clicked => { root.r34-ai = "only"; } }
             }
 
             // Pixiv Filter Bar (2 compact rows)
@@ -461,6 +474,15 @@ export component MainWindow inherits Window {
                     Button { text: "5k"; primary: root.pixiv-users-filter == "5000"; clicked => { root.toggle-pixiv-users("5000"); } }
                     Button { text: "10k"; primary: root.pixiv-users-filter == "10000"; clicked => { root.toggle-pixiv-users("10000"); } }
                     Button { text: "50k"; primary: root.pixiv-users-filter == "50000"; clicked => { root.toggle-pixiv-users("50000"); } }
+
+                    Rectangle { width: 8px; }
+                    Text { text: "Stats:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
+                    Button { text: "Off"; primary: root.pixiv-stats-sort == "none"; clicked => { root.pixiv-stats-sort = "none"; } }
+                    Button { text: "Like"; primary: root.pixiv-stats-sort == "likes"; clicked => { root.pixiv-stats-sort = "likes"; } }
+                    Button { text: "BM"; primary: root.pixiv-stats-sort == "bookmarks"; clicked => { root.pixiv-stats-sort = "bookmarks"; } }
+                    Button { text: "View"; primary: root.pixiv-stats-sort == "views"; clicked => { root.pixiv-stats-sort = "views"; } }
+                    Button { text: "1k+"; primary: root.pixiv-min-stat == 1000; clicked => { root.pixiv-min-stat = root.pixiv-min-stat == 1000 ? 0 : 1000; } }
+                    Button { text: "5k+"; primary: root.pixiv-min-stat == 5000; clicked => { root.pixiv-min-stat = root.pixiv-min-stat == 5000 ? 0 : 5000; } }
                 }
             }
 
@@ -731,6 +753,22 @@ export component MainWindow inherits Window {
                                             vertical-alignment: center;
                                         }
                                     }
+                                    if item.is-animated && !item.is-video: Rectangle {
+                                        x: 6px;
+                                        y: 6px;
+                                        width: 40px;
+                                        height: 18px;
+                                        border-radius: 4px;
+                                        background: #d97706dd;
+                                        Text {
+                                            text: item.site == "pixiv" ? "ANIM" : "GIF";
+                                            color: #ffffff;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                     if item.is-video: Rectangle {
                                         x: 6px;
                                         y: 6px;
@@ -983,4 +1021,5 @@ export component MainWindow inherits Window {
         }
     }
 }
+
 

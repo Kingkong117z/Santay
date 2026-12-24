@@ -2,6 +2,7 @@
 
 mod auth_bridge;
 mod local_bridge;
+mod media_player;
 mod config;
 mod net;
 mod providers;
@@ -24,6 +25,7 @@ struct ViewerState {
     site: String,
     id: String,
     is_video: bool,
+    is_animated: bool,
     current_page: usize,
     pages: Vec<(String, String)>, // (view_url, download_url)
 }
@@ -153,15 +155,18 @@ fn run_search(
         order: u.get_pixiv_order().to_string(),
         s_mode: u.get_pixiv_s_mode().to_string(),
         hide_ai: u.get_pixiv_hide_ai(),
+        stats_sort: u.get_pixiv_stats_sort().to_string(),
+        min_stat: u.get_pixiv_min_stat().max(0) as u64,
     };
     let r34_opts = Rule34Options {
         sort: u.get_r34_sort().to_string(),
         rating: u.get_r34_rating().to_string(),
         media: u.get_r34_media().to_string(),
+        ai: u.get_r34_ai().to_string(),
     };
 
     if site != "rule34" && site != "pixiv" {
-        u.set_status_text(format!("Provider '{}' belum aktif di v0.4.1.", site).into());
+        u.set_status_text(format!("Provider '{}' belum aktif di v0.4.2.", site).into());
         return;
     }
 
@@ -233,6 +238,7 @@ fn run_search(
                                 view_url: it.view_url.into(),
                                 download_url: it.download_url.into(),
                                 is_video: it.is_video,
+                                is_animated: it.is_animated,
                                 page_count: it.page_count as i32,
                                 thumb: Image::default(),
                                 has_thumb: false,
@@ -361,7 +367,38 @@ fn load_viewer_page(
             let Some(u) = ui_weak.upgrade() else { return; };
             u.set_viewer_loading(false);
             match res {
-                Ok(bytes) => {
+                                Ok(bytes) => {
+                    if media_player::is_gif_url(&view_url) {
+                        if let Some(frames) = media_player::decode_gif_frames(&bytes, 1000) {
+                            let first_img = frames[0].image.clone();
+                            u.set_viewer_image(first_img);
+                            u.set_viewer_has_image(true);
+                            u.set_viewer_is_animated(true);
+                            u.set_viewer_status("GIF aktif.".into());
+                            let ui_gif = ui_weak.clone();
+                            let vs_gif = Arc::clone(&viewer_state);
+                            let gif_gen = my_gen;
+                            tokio::spawn(async move {
+                                let mut idx = 1usize;
+                                loop {
+                                    let delay = frames[idx % frames.len()].delay_ms;
+                                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                                    if vs_gif.lock().unwrap().gen != gif_gen {
+                                        break;
+                                    }
+                                    let img = frames[idx % frames.len()].image.clone();
+                                    idx = (idx + 1) % frames.len();
+                                    let ui_f = ui_gif.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(w) = ui_f.upgrade() {
+                                            w.set_viewer_image(img);
+                                        }
+                                    });
+                                }
+                            });
+                            return;
+                        }
+                    }
                     if let Some(img) = decode_to_slint_image_max(&bytes, 1600) {
                         u.set_viewer_image(img);
                         u.set_viewer_has_image(true);
@@ -797,6 +834,7 @@ async fn main() -> Result<(), slint::PlatformError> {
             let view_url = card.view_url.to_string();
             let dl_url = card.download_url.to_string();
             let is_video = card.is_video;
+            let is_animated = card.is_animated;
 
             let my_gen = {
                 let mut st = viewer_state.lock().unwrap();
@@ -804,6 +842,7 @@ async fn main() -> Result<(), slint::PlatformError> {
                 st.site = site.clone();
                 st.id = id.clone();
                 st.is_video = is_video;
+                st.is_animated = is_animated;
                 st.current_page = 1;
                 st.pages = vec![(view_url, dl_url)];
                 st.gen
@@ -813,6 +852,7 @@ async fn main() -> Result<(), slint::PlatformError> {
             u.set_viewer_loading(true);
             u.set_viewer_save_busy(false);
             u.set_viewer_is_video(is_video);
+            u.set_viewer_is_animated(is_animated);
             u.set_viewer_page(1);
             u.set_viewer_page_count(card.page_count.max(1));
             u.set_viewer_has_image(card.has_thumb);
@@ -975,6 +1015,28 @@ async fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+
+        {
+        let ui_handle = ui.as_weak();
+        let viewer_state = Arc::clone(&viewer_state);
+        ui.on_play_current_media(move || {
+            let (site, id, is_video, view_url, dl_url) = {
+                let st = viewer_state.lock().unwrap();
+                if st.pages.is_empty() || st.current_page == 0 || st.current_page > st.pages.len() {
+                    return;
+                }
+                let pair = &st.pages[st.current_page - 1];
+                (st.site.clone(), st.id.clone(), st.is_video, pair.0.clone(), pair.1.clone())
+            };
+            let target = if is_video { dl_url } else { view_url };
+            let title = format!("Santay Player — {} #{}", site, id);
+            if let Err(e) = media_player::open_media_player(&title, &target, is_video) {
+                if let Some(u) = ui_handle.upgrade() {
+                    u.set_viewer_status(e.into());
+                }
+            }
         });
     }
 
@@ -1187,4 +1249,5 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 

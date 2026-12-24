@@ -7,11 +7,23 @@ pub struct PixivProvider;
 
 #[derive(Debug, Clone)]
 pub struct PixivArtworkDetail {
-    pub pages: Vec<(String, String)>, // (regular, original)
+    pub pages: Vec<(String, String)>,
     pub meta_line: String,
+    pub is_ugoira: bool,
+    pub likes: u64,
+    pub bookmarks: u64,
+    pub views: u64,
 }
 
-fn format_num(n: u64) -> String {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PixivStats {
+    pub likes: u64,
+    pub bookmarks: u64,
+    pub views: u64,
+    pub is_ugoira: bool,
+}
+
+pub fn format_num(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (idx, ch) in s.chars().rev().enumerate() {
@@ -21,6 +33,20 @@ fn format_num(n: u64) -> String {
         out.push(ch);
     }
     out.chars().rev().collect()
+}
+
+pub async fn fetch_artwork_stats(http: &HttpEngine, id: &str) -> Result<PixivStats, String> {
+    let url = format!("https://www.pixiv.net/ajax/illust/{}", id);
+    let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Gagal baca statistik Pixiv: {}", e))?;
+    let body = &parsed["body"];
+    Ok(PixivStats {
+        likes: body["likeCount"].as_u64().unwrap_or(0),
+        bookmarks: body["bookmarkCount"].as_u64().unwrap_or(0),
+        views: body["viewCount"].as_u64().unwrap_or(0),
+        is_ugoira: body["illustType"].as_u64() == Some(2),
+    })
 }
 
 impl PixivProvider {
@@ -45,6 +71,7 @@ impl PixivProvider {
         };
         let order = match opts.order.as_str() {
             "date" => "date",
+            "popular_d" => "popular_d",
             _ => "date_d",
         };
         let s_mode = match opts.s_mode.as_str() {
@@ -54,7 +81,6 @@ impl PixivProvider {
         };
         let ai_param = if opts.hide_ai { "&ai_type=1" } else { "" };
 
-        // Pixiv API mengembalikan ~60 karya per halaman server -> petakan ke 20 item per halaman UI
         let ui_page = page.max(1);
         let api_page = (ui_page - 1) / 3 + 1;
         let offset = ((ui_page - 1) % 3) * 20;
@@ -77,7 +103,7 @@ impl PixivProvider {
         let total = section["total"].as_u64();
         let data_arr = section["data"].as_array().cloned().unwrap_or_default();
 
-        let items: Vec<MediaItem> = data_arr
+        let mut items: Vec<MediaItem> = data_arr
             .into_iter()
             .filter(|it| {
                 if it["isAdContainer"].as_bool() == Some(true) {
@@ -86,12 +112,11 @@ impl PixivProvider {
                 if opts.hide_ai && it["aiType"].as_u64() == Some(2) {
                     return false;
                 }
-                let id_ok = it["id"]
+                it["id"]
                     .as_str()
                     .map(|s| !s.is_empty())
                     .or_else(|| it["id"].as_u64().map(|_| true))
-                    .unwrap_or(false);
-                id_ok
+                    .unwrap_or(false)
             })
             .skip(offset)
             .take(20)
@@ -105,24 +130,17 @@ impl PixivProvider {
                 let artist = it["userName"].as_str().unwrap_or("Artist").to_string();
                 let page_count = it["pageCount"].as_u64().unwrap_or(1).max(1) as u32;
                 let ai_type = it["aiType"].as_u64().unwrap_or(0);
+                let is_ugoira = it["illustType"].as_u64() == Some(2);
                 let thumb = it["url"].as_str().unwrap_or("").to_string();
                 let tags = it["tags"]
                     .as_array()
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| x.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
+                    .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
                     .unwrap_or_default();
 
                 let mut meta_parts = vec![artist];
-                if page_count > 1 {
-                    meta_parts.push(format!("{} hal", page_count));
-                }
-                if ai_type == 2 {
-                    meta_parts.push("AI".to_string());
-                }
+                if is_ugoira { meta_parts.push("ANIM".to_string()); }
+                if page_count > 1 { meta_parts.push(format!("{} hal", page_count)); }
+                if ai_type == 2 { meta_parts.push("AI".to_string()); }
 
                 MediaItem {
                     source_url: format!("https://www.pixiv.net/artworks/{}", id),
@@ -135,20 +153,77 @@ impl PixivProvider {
                     site: "pixiv".to_string(),
                     tags,
                     is_video: false,
+                    is_animated: is_ugoira,
                     page_count,
+                    likes: 0,
+                    bookmarks: 0,
+                    views: 0,
                 }
             })
             .collect();
 
-        let order_lbl = if order == "date_d" { "terbaru" } else { "terlama" };
-        let ai_lbl = if opts.hide_ai { "/no-ai" } else { "" };
-        let mode_note = format!("{}/{}/{}{}", mode, work_type, order_lbl, ai_lbl);
+        // Jika filter/urut Like/Bookmark/View dipilih, ambil statistik 20 item secara paralel
+        let need_stats = opts.stats_sort != "none" || opts.min_stat > 0;
+        if need_stats && !items.is_empty() {
+            let mut handles = Vec::with_capacity(items.len());
+            for (i, it) in items.iter().enumerate() {
+                let h = http.clone();
+                let id = it.id.clone();
+                handles.push(tokio::spawn(async move {
+                    let st = fetch_artwork_stats(&h, &id).await.unwrap_or_default();
+                    (i, st)
+                }));
+            }
+            for task in handles {
+                if let Ok((i, st)) = task.await {
+                    items[i].likes = st.likes;
+                    items[i].bookmarks = st.bookmarks;
+                    items[i].views = st.views;
+                    if st.is_ugoira { items[i].is_animated = true; }
+                    items[i].meta = format!(
+                        "♥{}  ★{}  👁{}",
+                        format_num(st.likes),
+                        format_num(st.bookmarks),
+                        format_num(st.views)
+                    );
+                }
+            }
 
-        Ok(SearchResult {
-            items,
-            total,
-            mode_note,
-        })
+            if opts.min_stat > 0 {
+                let metric = opts.stats_sort.as_str();
+                items.retain(|it| {
+                    let val = match metric {
+                        "likes" => it.likes,
+                        "views" => it.views,
+                        _ => it.bookmarks,
+                    };
+                    val >= opts.min_stat
+                });
+            }
+
+            match opts.stats_sort.as_str() {
+                "likes" => items.sort_by(|a, b| b.likes.cmp(&a.likes)),
+                "bookmarks" => items.sort_by(|a, b| b.bookmarks.cmp(&a.bookmarks)),
+                "views" => items.sort_by(|a, b| b.views.cmp(&a.views)),
+                _ => {}
+            }
+        }
+
+        let order_lbl = match order {
+            "date" => "terlama",
+            "popular_d" => "populer",
+            _ => "terbaru",
+        };
+        let stat_lbl = match opts.stats_sort.as_str() {
+            "likes" => "/urut-like",
+            "bookmarks" => "/urut-bm",
+            "views" => "/urut-view",
+            _ => "",
+        };
+        let ai_lbl = if opts.hide_ai { "/no-ai" } else { "" };
+        let mode_note = format!("{}/{}/{}{}{}", mode, work_type, order_lbl, stat_lbl, ai_lbl);
+
+        Ok(SearchResult { items, total, mode_note })
     }
 }
 
@@ -164,25 +239,33 @@ pub async fn fetch_artwork_detail(http: &HttpEngine, id: &str) -> Result<PixivAr
     let bookmarks = body["bookmarkCount"].as_u64().unwrap_or(0);
     let views = body["viewCount"].as_u64().unwrap_or(0);
     let page_count = body["pageCount"].as_u64().unwrap_or(1).max(1);
+    let is_ugoira = body["illustType"].as_u64() == Some(2);
 
     let fallback_reg = body["urls"]["regular"].as_str().unwrap_or("").to_string();
-    let fallback_orig = body["urls"]["original"]
-        .as_str()
-        .unwrap_or(&fallback_reg)
-        .to_string();
+    let fallback_orig = body["urls"]["original"].as_str().unwrap_or(&fallback_reg).to_string();
 
     let mut pages = Vec::new();
-    if page_count > 1 {
+    if is_ugoira {
+        let ugoira_url = format!("https://www.pixiv.net/ajax/illust/{}/ugoira_meta", id);
+        if let Ok(uraw) = http.get_text("pixiv", &ugoira_url, "https://www.pixiv.net/").await {
+            if let Ok(uval) = serde_json::from_str::<Value>(&uraw) {
+                let zip_url = uval["body"]["originalSrc"]
+                    .as_str()
+                    .or_else(|| uval["body"]["src"].as_str())
+                    .unwrap_or(&fallback_orig)
+                    .to_string();
+                let view = if !fallback_reg.is_empty() { fallback_reg.clone() } else { zip_url.clone() };
+                pages.push((view, zip_url));
+            }
+        }
+    } else if page_count > 1 {
         let pages_url = format!("https://www.pixiv.net/ajax/illust/{}/pages", id);
         if let Ok(praw) = http.get_text("pixiv", &pages_url, "https://www.pixiv.net/").await {
             if let Ok(pval) = serde_json::from_str::<Value>(&praw) {
                 if let Some(arr) = pval["body"].as_array() {
                     for entry in arr {
                         let reg = entry["urls"]["regular"].as_str().unwrap_or("").to_string();
-                        let orig = entry["urls"]["original"]
-                            .as_str()
-                            .unwrap_or(&reg)
-                            .to_string();
+                        let orig = entry["urls"]["original"].as_str().unwrap_or(&reg).to_string();
                         if !reg.is_empty() || !orig.is_empty() {
                             pages.push((if reg.is_empty() { orig.clone() } else { reg }, orig));
                         }
@@ -198,52 +281,39 @@ pub async fn fetch_artwork_detail(http: &HttpEngine, id: &str) -> Result<PixivAr
             fallback_orig,
         ));
     }
-
     if pages.is_empty() {
         return Err("URL gambar Pixiv tidak ditemukan.".to_string());
     }
 
+    let kind_lbl = if is_ugoira { "  •  Animasi (Ugoira)" } else { "" };
     let meta_line = format!(
-        "Artist: {}  •  Like {}  •  Bookmark {}  •  View {}",
+        "Artist: {}  •  ♥ {}  •  ★ {}  •  👁 {}{}",
         artist,
         format_num(likes),
         format_num(bookmarks),
-        format_num(views)
+        format_num(views),
+        kind_lbl
     );
 
-    Ok(PixivArtworkDetail { pages, meta_line })
+    Ok(PixivArtworkDetail { pages, meta_line, is_ugoira, likes, bookmarks, views })
 }
 
 pub async fn autocomplete(http: &HttpEngine, term: &str) -> Result<Vec<TagSuggestion>, String> {
     let q = term.trim();
-    if q.is_empty() {
-        return Ok(vec![]);
-    }
-    let url = format!(
-        "https://www.pixiv.net/rpc/cps.php?keyword={}&lang=en",
-        urlencoding::encode(q)
-    );
+    if q.is_empty() { return Ok(vec![]); }
+    let url = format!("https://www.pixiv.net/rpc/cps.php?keyword={}&lang=en", urlencoding::encode(q));
     let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
     let parsed: Value = serde_json::from_str(&raw)
         .map_err(|e| format!("Gagal baca autocomplete Pixiv: {}", e))?;
-    let Some(arr) = parsed["candidates"].as_array() else {
-        return Ok(vec![]);
-    };
-
+    let Some(arr) = parsed["candidates"].as_array() else { return Ok(vec![]); };
     Ok(arr
         .iter()
         .take(12)
         .filter_map(|it| {
             let value = it["tag_name"].as_str()?.trim().to_string();
-            if value.is_empty() {
-                return None;
-            }
+            if value.is_empty() { return None; }
             let trans = it["tag_translation"].as_str().unwrap_or("").trim();
-            let label = if !trans.is_empty() {
-                format!("{} ({})", value, trans)
-            } else {
-                value.clone()
-            };
+            let label = if !trans.is_empty() { format!("{} ({})", value, trans) } else { value.clone() };
             Some(TagSuggestion { value, label })
         })
         .collect())

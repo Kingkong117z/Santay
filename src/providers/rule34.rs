@@ -34,25 +34,31 @@ fn is_video_url(url: &str) -> bool {
     base.ends_with(".mp4") || base.ends_with(".webm") || base.ends_with(".mov")
 }
 
-fn compose_tags(raw_query: &str, opts: &Rule34Options) -> (String, String) {
-    let mut tokens: Vec<String> = raw_query
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
+fn is_gif_url(url: &str) -> bool {
+    let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    base.ends_with(".gif")
+}
 
-    tokens.retain(|t| {
+fn compose_tags(raw_query: &str, opts: &Rule34Options) -> (String, String) {
+    let mut tokens: Vec<String> = Vec::new();
+    for t in raw_query.split_whitespace() {
         let low = t.to_ascii_lowercase();
         if low.starts_with("sort:") {
-            return false;
+            continue;
         }
         if opts.rating != "all" && low.starts_with("rating:") {
-            return false;
+            continue;
         }
-        if opts.media != "all" && (low == "video" || low == "-video") {
-            return false;
+        if opts.media != "all" && matches!(low.as_str(), "video" | "-video" | "animated_gif" | "-animated_gif") {
+            continue;
         }
-        true
-    });
+        if opts.ai != "all" && matches!(low.as_str(), "ai_generated" | "-ai_generated") {
+            continue;
+        }
+        if !tokens.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+            tokens.push(t.to_string());
+        }
+    }
 
     let sort_tag = match opts.sort.as_str() {
         "score_desc" => "sort:score:desc",
@@ -62,31 +68,27 @@ fn compose_tags(raw_query: &str, opts: &Rule34Options) -> (String, String) {
     tokens.push(sort_tag.to_string());
 
     let rating_label = match opts.rating.as_str() {
-        "safe" => {
-            tokens.push("rating:safe".to_string());
-            "safe"
-        }
-        "questionable" => {
-            tokens.push("rating:questionable".to_string());
-            "quest"
-        }
-        "explicit" => {
-            tokens.push("rating:explicit".to_string());
-            "explicit"
-        }
+        "safe" => { tokens.push("rating:safe".to_string()); "safe" }
+        "questionable" => { tokens.push("rating:questionable".to_string()); "quest" }
+        "explicit" => { tokens.push("rating:explicit".to_string()); "explicit" }
         _ => "all",
     };
 
     let media_label = match opts.media.as_str() {
         "image" => {
             tokens.push("-video".to_string());
+            tokens.push("-animated_gif".to_string());
             "gambar"
         }
-        "video" => {
-            tokens.push("video".to_string());
-            "video"
-        }
+        "video" => { tokens.push("video".to_string()); "video" }
+        "gif" => { tokens.push("animated_gif".to_string()); "gif" }
         _ => "all",
+    };
+
+    let ai_label = match opts.ai.as_str() {
+        "hide" => { tokens.push("-ai_generated".to_string()); "no-ai" }
+        "only" => { tokens.push("ai_generated".to_string()); "only-ai" }
+        _ => "all-ai",
     };
 
     let sort_label = match opts.sort.as_str() {
@@ -95,7 +97,7 @@ fn compose_tags(raw_query: &str, opts: &Rule34Options) -> (String, String) {
         _ => "terbaru",
     };
 
-    let note = format!("{}/{}/{}", sort_label, rating_label, media_label);
+    let note = format!("{}/{}/{}/{}", sort_label, rating_label, media_label, ai_label);
     (tokens.join(" "), note)
 }
 
@@ -110,7 +112,7 @@ impl Rule34Provider {
         let cfg = http.config();
         let has_api = !cfg.rule34_user_id.trim().is_empty() && !cfg.rule34_api_key.trim().is_empty();
         if !has_api {
-            return Err("Rule34 belum terhubung. Klik 'Login Otomatis via Browser (Rule34)' di menu Pengaturan.".to_string());
+            return Err("Rule34 belum terhubung. Klik 'Login Otomatis via Browser (Rule34)' atau pakai Edge Bridge.".to_string());
         }
 
         let (composed, mode_note) = compose_tags(query, opts);
@@ -127,19 +129,14 @@ impl Rule34Provider {
         let raw = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed == "[]" {
-            return Ok(SearchResult {
-                items: vec![],
-                total: None,
-                mode_note,
-            });
+            return Ok(SearchResult { items: vec![], total: None, mode_note });
         }
         if trimmed.contains("Missing authentication") {
-            return Err("Autentikasi Rule34 ditolak atau belum lengkap. Login ulang lewat menu Pengaturan.".to_string());
+            return Err("Autentikasi Rule34 ditolak. Login ulang lewat Pengaturan atau Edge Bridge.".to_string());
         }
 
         let parsed: Value = serde_json::from_str(trimmed)
             .map_err(|e| format!("Gagal baca JSON Rule34: {}", e))?;
-
         let Some(arr) = parsed.as_array() else {
             return Err(format!("Respons Rule34 tidak terduga: {}", trimmed.chars().take(120).collect::<String>()));
         };
@@ -164,7 +161,11 @@ impl Rule34Provider {
                     "explicit" | "e" => "E",
                     _ => "-",
                 };
+
                 let is_video = is_video_url(&file_url) || tags.split_whitespace().any(|t| t == "video");
+                let is_gif = is_gif_url(&file_url) || tags.split_whitespace().any(|t| t == "animated_gif");
+                let is_ai = tags.split_whitespace().any(|t| t == "ai_generated");
+                let is_animated = is_video || is_gif;
 
                 let thumb_url = if !preview_url.is_empty() {
                     preview_url.clone()
@@ -175,34 +176,30 @@ impl Rule34Provider {
                 };
 
                 let view_url = if is_video {
-                    if !preview_url.is_empty() {
-                        preview_url
-                    } else {
-                        sample_url
-                    }
+                    if !file_url.is_empty() { file_url.clone() } else { preview_url }
+                } else if is_gif {
+                    if !file_url.is_empty() { file_url.clone() } else { sample_url }
                 } else if !sample_url.is_empty() {
                     sample_url
                 } else {
                     file_url.clone()
                 };
 
-                let download_url = if !file_url.is_empty() {
-                    file_url
-                } else {
-                    view_url.clone()
-                };
+                let download_url = if !file_url.is_empty() { file_url } else { view_url.clone() };
 
-                let meta = if is_video {
-                    format!("Video • Skor {} • {}", score, rating_short)
-                } else if width > 0 && height > 0 {
-                    format!("Skor {} • {} • {}x{}", score, rating_short, width, height)
-                } else {
-                    format!("Skor {} • {}", score, rating_short)
-                };
+                let mut parts = Vec::new();
+                if is_video { parts.push("VID".to_string()); }
+                else if is_gif { parts.push("GIF".to_string()); }
+                if is_ai { parts.push("AI".to_string()); }
+                parts.push(format!("Skor {}", score));
+                parts.push(rating_short.to_string());
+                if width > 0 && height > 0 && !is_video {
+                    parts.push(format!("{}x{}", width, height));
+                }
 
                 Some(MediaItem {
                     title: format!("#{}", id),
-                    meta,
+                    meta: parts.join(" • "),
                     source_url: format!("https://rule34.xxx/index.php?page=post&s=view&id={}", id),
                     id,
                     site: "rule34".to_string(),
@@ -211,16 +208,16 @@ impl Rule34Provider {
                     view_url,
                     download_url,
                     is_video,
+                    is_animated,
                     page_count: 1,
+                    likes: 0,
+                    bookmarks: 0,
+                    views: 0,
                 })
             })
             .collect();
 
-        Ok(SearchResult {
-            items,
-            total: None,
-            mode_note,
-        })
+        Ok(SearchResult { items, total: None, mode_note })
     }
 }
 
@@ -229,24 +226,17 @@ pub async fn autocomplete(http: &HttpEngine, term: &str) -> Result<Vec<TagSugges
     if q.is_empty() {
         return Ok(vec![]);
     }
-    let url = format!(
-        "https://api.rule34.xxx/autocomplete.php?q={}",
-        urlencoding::encode(q)
-    );
+    let url = format!("https://api.rule34.xxx/autocomplete.php?q={}", urlencoding::encode(q));
     let raw = http.get_text("rule34", &url, "https://rule34.xxx/").await?;
     let parsed: Value = serde_json::from_str(raw.trim())
         .map_err(|e| format!("Gagal baca autocomplete Rule34: {}", e))?;
-    let Some(arr) = parsed.as_array() else {
-        return Ok(vec![]);
-    };
+    let Some(arr) = parsed.as_array() else { return Ok(vec![]); };
     Ok(arr
         .iter()
         .take(12)
         .filter_map(|it| {
             let value = it["value"].as_str()?.trim().to_string();
-            if value.is_empty() {
-                return None;
-            }
+            if value.is_empty() { return None; }
             let label = it["label"]
                 .as_str()
                 .map(|s| s.trim().to_string())
