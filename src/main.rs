@@ -484,7 +484,6 @@ fn load_viewer_page(
                             });
                             return;
                         }
-                    }
                     if let Some(img) = decode_to_slint_image_max(&bytes, 1600) {
                         u.set_viewer_image(img);
                         u.set_viewer_has_image(true);
@@ -1715,6 +1714,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 
