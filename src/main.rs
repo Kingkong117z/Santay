@@ -370,28 +370,30 @@ fn load_viewer_page(
                                 Ok(bytes) => {
                     if media_player::is_gif_url(&view_url) {
                         if let Some(frames) = media_player::decode_gif_frames(&bytes, 1000) {
-                            let first_img = frames[0].image.clone();
+                            let first_img = frames[0].to_slint_image();
                             u.set_viewer_image(first_img);
                             u.set_viewer_has_image(true);
                             u.set_viewer_is_animated(true);
-                            u.set_viewer_status("GIF aktif.".into());
+                            u.set_viewer_status("GIF aktif (built-in).".into());
+                            let frames_arc = Arc::new(frames);
                             let ui_gif = ui_weak.clone();
                             let vs_gif = Arc::clone(&viewer_state);
                             let gif_gen = my_gen;
                             tokio::spawn(async move {
                                 let mut idx = 1usize;
                                 loop {
-                                    let delay = frames[idx % frames.len()].delay_ms;
+                                    let delay = frames_arc[idx % frames_arc.len()].delay_ms;
                                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                                     if vs_gif.lock().unwrap().gen != gif_gen {
                                         break;
                                     }
-                                    let img = frames[idx % frames.len()].image.clone();
-                                    idx = (idx + 1) % frames.len();
+                                    let frame_ref = Arc::clone(&frames_arc);
+                                    let cur = idx % frames_arc.len();
+                                    idx = (cur + 1) % frames_arc.len();
                                     let ui_f = ui_gif.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(w) = ui_f.upgrade() {
-                                            w.set_viewer_image(img);
+                                            w.set_viewer_image(frame_ref[cur].to_slint_image());
                                         }
                                     });
                                 }
@@ -427,6 +429,9 @@ async fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     ui.set_current_version(updater::CURRENT_VERSION.into());
     ui.set_privacy_blur(cfg.privacy_blur);
+    ui.set_global_mute(cfg.global_mute);
+    ui.set_mute_r34(cfg.muted_sites.iter().any(|s| s == "rule34"));
+    ui.set_mute_pixiv(cfg.muted_sites.iter().any(|s| s == "pixiv"));
     ui.set_r34_user_id(cfg.rule34_user_id.clone().into());
     ui.set_r34_api_key(cfg.rule34_api_key.clone().into());
     if let Some(sc) = cfg.site_cookies.get("pixiv") {
@@ -1018,23 +1023,42 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-        {
+            {
         let ui_handle = ui.as_weak();
-        let viewer_state = Arc::clone(&viewer_state);
-        ui.on_play_current_media(move || {
-            let (site, id, is_video, view_url, dl_url) = {
-                let st = viewer_state.lock().unwrap();
-                if st.pages.is_empty() || st.current_page == 0 || st.current_page > st.pages.len() {
-                    return;
+        let cfg_state = Arc::clone(&cfg_state);
+        ui.on_toggle_global_mute(move || {
+            if let Some(u) = ui_handle.upgrade() {
+                let next = !u.get_global_mute();
+                u.set_global_mute(next);
+                if let Ok(mut c) = cfg_state.lock() {
+                    c.global_mute = next;
+                    save_config(&c);
                 }
-                let pair = &st.pages[st.current_page - 1];
-                (st.site.clone(), st.id.clone(), st.is_video, pair.0.clone(), pair.1.clone())
-            };
-            let target = if is_video { dl_url } else { view_url };
-            let title = format!("Santay Player — {} #{}", site, id);
-            if let Err(e) = media_player::open_media_player(&title, &target, is_video) {
-                if let Some(u) = ui_handle.upgrade() {
-                    u.set_viewer_status(e.into());
+            }
+        });
+    }
+
+    {
+        let ui_handle = ui.as_weak();
+        let cfg_state = Arc::clone(&cfg_state);
+        ui.on_toggle_site_mute(move |site| {
+            let key = site.trim().to_lowercase();
+            if let Some(u) = ui_handle.upgrade() {
+                let mut muted_now = false;
+                if let Ok(mut c) = cfg_state.lock() {
+                    if let Some(pos) = c.muted_sites.iter().position(|s| s == &key) {
+                        c.muted_sites.remove(pos);
+                        muted_now = false;
+                    } else {
+                        c.muted_sites.push(key.clone());
+                        muted_now = true;
+                    }
+                    save_config(&c);
+                }
+                if key == "rule34" {
+                    u.set_mute_r34(muted_now);
+                } else if key == "pixiv" {
+                    u.set_mute_pixiv(muted_now);
                 }
             }
         });
@@ -1249,5 +1273,6 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 

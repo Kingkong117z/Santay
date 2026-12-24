@@ -90,6 +90,9 @@ export component MainWindow inherits Window {
     in-out property <int> total-pages: 0;
     in-out property <string> jump-page-text: "1";
     in-out property <bool> privacy-blur: true;
+    in-out property <bool> global-mute: true;
+    in-out property <bool> mute-r34: false;
+    in-out property <bool> mute-pixiv: false;
     in-out property <bool> is-loading: false;
     in-out property <bool> show-settings: false;
     in-out property <bool> show-update: false;
@@ -163,6 +166,8 @@ export component MainWindow inherits Window {
     callback open-download-folder();
     callback open-external-url(string);
     callback toggle-blur();
+    callback toggle-global-mute();
+    callback toggle-site-mute(string);
     callback save-cookie(string, string, string);
     callback save-r34-auth(string, string);
     callback auto-login-site(string);
@@ -302,6 +307,12 @@ export component MainWindow inherits Window {
                 }
                 Button {
                     height: 34px;
+                    text: root.global-mute ? "Mute Global: ON" : "Mute Global: OFF";
+                    primary: root.global-mute;
+                    clicked => { root.toggle-global-mute(); }
+                }
+                Button {
+                    height: 34px;
                     text: "Folder Download";
                     clicked => { root.open-download-folder(); }
                 }
@@ -425,6 +436,12 @@ export component MainWindow inherits Window {
                 Button { text: "All"; primary: root.r34-ai == "all"; clicked => { root.r34-ai = "all"; } }
                 Button { text: "No AI"; primary: root.r34-ai == "hide"; clicked => { root.r34-ai = "hide"; } }
                 Button { text: "Only AI"; primary: root.r34-ai == "only"; clicked => { root.r34-ai = "only"; } }
+                Rectangle { width: 6px; }
+                Button {
+                    text: (root.global-mute || root.mute-r34) ? "Mute R34" : "Suara R34";
+                    primary: root.mute-r34;
+                    clicked => { root.toggle-site-mute("rule34"); }
+                }
             }
 
             // Pixiv Filter Bar (2 compact rows)
@@ -483,6 +500,12 @@ export component MainWindow inherits Window {
                     Button { text: "View"; primary: root.pixiv-stats-sort == "views"; clicked => { root.pixiv-stats-sort = "views"; } }
                     Button { text: "1k+"; primary: root.pixiv-min-stat == 1000; clicked => { root.pixiv-min-stat = root.pixiv-min-stat == 1000 ? 0 : 1000; } }
                     Button { text: "5k+"; primary: root.pixiv-min-stat == 5000; clicked => { root.pixiv-min-stat = root.pixiv-min-stat == 5000 ? 0 : 5000; } }
+                    Rectangle { width: 6px; }
+                    Button {
+                        text: (root.global-mute || root.mute-pixiv) ? "Mute Pixiv" : "Suara Pixiv";
+                        primary: root.mute-pixiv;
+                        clicked => { root.toggle-site-mute("pixiv"); }
+                    }
                 }
             }
 
@@ -1021,5 +1044,6 @@ export component MainWindow inherits Window {
         }
     }
 }
+
 
 

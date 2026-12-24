@@ -13,6 +13,10 @@ pub struct SiteCookie {
 #[serde(default)]
 pub struct AppConfig {
     pub privacy_blur: bool,
+    #[serde(default)]
+    pub global_mute: bool,
+    #[serde(default)]
+    pub muted_sites: Vec<String>,
     pub items_per_page: usize,
     pub default_user_agent: String,
     pub rule34_user_id: String,
@@ -24,6 +28,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             privacy_blur: true,
+            global_mute: true,
+            muted_sites: Vec::new(),
             items_per_page: 20,
             default_user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0".to_string(),
             rule34_user_id: String::new(),
@@ -74,3 +80,4 @@ pub fn save_config(cfg: &AppConfig) {
         let _ = fs::write(path, raw);
     }
 }
+
