@@ -19,6 +19,39 @@ use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct FavEntry {
+    id: String,
+    title: String,
+    meta: String,
+    site: String,
+    tags: String,
+    source_url: String,
+    thumb_url: String,
+    view_url: String,
+    download_url: String,
+    is_video: bool,
+    is_animated: bool,
+    page_count: u32,
+}
+
+fn favorites_path() -> std::path::PathBuf {
+    config::data_dir().join("favorites.json")
+}
+
+fn load_favorites() -> Vec<FavEntry> {
+    std::fs::read_to_string(favorites_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_favorites(list: &[FavEntry]) {
+    if let Ok(json) = serde_json::to_string_pretty(list) {
+        let _ = std::fs::write(favorites_path(), json);
+    }
+}
+
 #[derive(Default, Clone)]
 struct ViewerState {
     gen: u64,
@@ -27,7 +60,8 @@ struct ViewerState {
     is_video: bool,
     is_animated: bool,
     current_page: usize,
-    pages: Vec<(String, String)>, // (view_url, download_url)
+    pages: Vec<(String, String)>,
+    last_entry: Option<FavEntry>,
 }
 
 fn decode_to_slint_image_max(bytes: &[u8], max_dim: u32) -> Option<Image> {
@@ -158,6 +192,8 @@ fn run_search(
         stats_sort: u.get_pixiv_stats_sort().to_string(),
         min_stat: u.get_pixiv_min_stat().max(0) as u64,
     };
+    let auto_tag = u.get_r34_auto_tag();
+    let auto_jp = u.get_pixiv_auto_jp();
     let r34_opts = Rule34Options {
         sort: u.get_r34_sort().to_string(),
         rating: u.get_r34_rating().to_string(),
@@ -166,7 +202,7 @@ fn run_search(
     };
 
     if site != "rule34" && site != "pixiv" {
-        u.set_status_text(format!("Provider '{}' belum aktif di v0.4.2.", site).into());
+        u.set_status_text(format!("Provider '{}' belum aktif di v0.5.0.", site).into());
         return;
     }
 
@@ -199,9 +235,28 @@ fn run_search(
     let gen_ref = Arc::clone(&search_gen);
 
     tokio::spawn(async move {
+        let mut effective_query = query.clone();
+        if site == "rule34" && auto_tag && !effective_query.trim().is_empty() && !effective_query.contains(' ') && !effective_query.contains(':') {
+            if let Some(best) = providers::rule34::resolve_best_tag(&http, &effective_query).await {
+                effective_query = best;
+            }
+        }
+        if site == "pixiv" && auto_jp && !effective_query.trim().is_empty() && effective_query.is_ascii() {
+            let parts: Vec<&str> = effective_query.split_whitespace().collect();
+            let base: Vec<&str> = parts.iter().copied().filter(|t| !t.ends_with("users入り")).collect();
+            if base.len() == 1 {
+                if let Some(jp) = providers::pixiv::resolve_jp_tag(&http, base[0]).await {
+                    let mut out = vec![jp];
+                    for t in parts.iter().copied().filter(|t| t.ends_with("users入り")) {
+                        out.push(t.to_string());
+                    }
+                    effective_query = out.join(" ");
+                }
+            }
+        }
         let res = match site.as_str() {
-            "rule34" => Rule34Provider.search_with_opts(&http, &query, p, &r34_opts).await,
-            "pixiv" => PixivProvider.search_with_opts(&http, &query, p, &pixiv_opts).await,
+            "rule34" => Rule34Provider.search_with_opts(&http, &effective_query, p, &r34_opts).await,
+            "pixiv" => PixivProvider.search_with_opts(&http, &effective_query, p, &pixiv_opts).await,
             _ => Ok(providers::SearchResult { items: vec![], total: None, mode_note: String::new() }),
         };
 
@@ -848,6 +903,20 @@ async fn main() -> Result<(), slint::PlatformError> {
                 st.id = id.clone();
                 st.is_video = is_video;
                 st.is_animated = is_animated;
+                st.last_entry = Some(FavEntry {
+                    id: id.clone(),
+                    title: card.title.to_string(),
+                    meta: card.meta.to_string(),
+                    site: site.clone(),
+                    tags: card.tags.to_string(),
+                    source_url: card.url.to_string(),
+                    thumb_url: card.thumb_url.to_string(),
+                    view_url: view_url.clone(),
+                    download_url: dl_url.clone(),
+                    is_video,
+                    is_animated,
+                    page_count: card.page_count.max(1) as u32,
+                });
                 st.current_page = 1;
                 st.pages = vec![(view_url, dl_url)];
                 st.gen
@@ -858,6 +927,8 @@ async fn main() -> Result<(), slint::PlatformError> {
             u.set_viewer_save_busy(false);
             u.set_viewer_is_video(is_video);
             u.set_viewer_is_animated(is_animated);
+            let is_f = load_favorites().iter().any(|f| f.site == site && f.id == id);
+            u.set_viewer_is_fav(is_f);
             u.set_viewer_page(1);
             u.set_viewer_page_count(card.page_count.max(1));
             u.set_viewer_has_image(card.has_thumb);
@@ -1064,6 +1135,201 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+        {
+        let ui_handle = ui.as_weak();
+        let http_state = Arc::clone(&http_state);
+        let search_gen = Arc::clone(&search_gen);
+        ui.on_pixiv_special(move |kind| {
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let k = kind.to_string();
+            let my_gen = {
+                let mut g = search_gen.lock().unwrap();
+                *g += 1;
+                *g
+            };
+            u.set_is_loading(true);
+            u.set_status_text(format!("Memuat Pixiv ({})...", k).into());
+            let http = http_state.lock().unwrap().clone();
+            let ui_weak = ui_handle.clone();
+            let gen_ref = Arc::clone(&search_gen);
+            tokio::spawn(async move {
+                let res = if k == "bookmarks" {
+                    providers::pixiv::fetch_user_bookmarks(&http, 1).await
+                } else {
+                    providers::pixiv::fetch_ranking(&http, &k, 1).await
+                };
+                match res {
+                    Ok(sr) => {
+                        let thumbs: Vec<(usize, String, String)> = sr.items.iter().enumerate().map(|(i, it)| (i, it.site.clone(), it.thumb_url.clone())).collect();
+                        let count = sr.items.len();
+                        let note = sr.mode_note;
+                        let ui_list = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_list.upgrade() {
+                                w.set_is_loading(false);
+                                w.set_current_page(1);
+                                w.set_total_pages(0);
+                                let cards: Vec<CardData> = sr.items.into_iter().map(|it| CardData {
+                                    id: it.id.into(), title: it.title.into(), meta: it.meta.into(), site: it.site.into(),
+                                    tags: it.tags.into(), url: it.source_url.into(), thumb_url: it.thumb_url.into(),
+                                    view_url: it.view_url.into(), download_url: it.download_url.into(),
+                                    is_video: it.is_video, is_animated: it.is_animated, page_count: it.page_count as i32,
+                                    thumb: Image::default(), has_thumb: false,
+                                }).collect();
+                                w.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
+                                w.set_status_text(format!("{} item • pixiv ({}). Memuat thumbnail...", count, note).into());
+                            }
+                        });
+                        for (idx, s_key, t_url) in thumbs {
+                            if *gen_ref.lock().unwrap() != my_gen { break; }
+                            let cf = thumb_cache_path(&s_key, &t_url);
+                            let bytes = if let Ok(c) = tokio::fs::read(&cf).await { Some(c) } else {
+                                match http.get_bytes(&s_key, &t_url, "https://www.pixiv.net/").await {
+                                    Ok(b) => { let _ = tokio::fs::write(&cf, &b).await; Some(b) }
+                                    Err(_) => None,
+                                }
+                            };
+                            if let Some(raw_bytes) = bytes {
+                                let ui_img = ui_weak.clone();
+                                let gc = Arc::clone(&gen_ref);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if *gc.lock().unwrap() != my_gen { return; }
+                                    if let Some(img) = decode_to_slint_image(&raw_bytes) {
+                                        if let Some(w) = ui_img.upgrade() {
+                                            let m = w.get_results();
+                                            if let Some(mut c) = m.row_data(idx) {
+                                                c.thumb = img; c.has_thumb = true; m.set_row_data(idx, c);
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let ui_e = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_e.upgrade() {
+                                w.set_is_loading(false);
+                                w.set_status_text(e.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let ui_handle = ui.as_weak();
+        let http_state = Arc::clone(&http_state);
+        let search_gen = Arc::clone(&search_gen);
+        let viewer_state = Arc::clone(&viewer_state);
+        ui.on_viewer_related(move || {
+            let (site, id) = {
+                let st = viewer_state.lock().unwrap();
+                (st.site.clone(), st.id.clone())
+            };
+            let Some(u) = ui_handle.upgrade() else { return; };
+            if site != "pixiv" || id.is_empty() {
+                u.set_viewer_status("Fitur Terkait hanya aktif untuk Pixiv.".into());
+                return;
+            }
+            u.set_viewer_open(false);
+            u.set_active_site("pixiv".into());
+            let my_gen = {
+                let mut g = search_gen.lock().unwrap();
+                *g += 1;
+                *g
+            };
+            u.set_is_loading(true);
+            u.set_status_text(format!("Memuat karya terkait #{}...", id).into());
+            let http = http_state.lock().unwrap().clone();
+            let ui_weak = ui_handle.clone();
+            let gen_ref = Arc::clone(&search_gen);
+            tokio::spawn(async move {
+                match providers::pixiv::fetch_related_works(&http, &id).await {
+                    Ok(sr) => {
+                        let thumbs: Vec<(usize, String, String)> = sr.items.iter().enumerate().map(|(i, it)| (i, it.site.clone(), it.thumb_url.clone())).collect();
+                        let count = sr.items.len();
+                        let note = sr.mode_note;
+                        let ui_list = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_list.upgrade() {
+                                w.set_is_loading(false);
+                                let cards: Vec<CardData> = sr.items.into_iter().map(|it| CardData {
+                                    id: it.id.into(), title: it.title.into(), meta: it.meta.into(), site: it.site.into(),
+                                    tags: it.tags.into(), url: it.source_url.into(), thumb_url: it.thumb_url.into(),
+                                    view_url: it.view_url.into(), download_url: it.download_url.into(),
+                                    is_video: it.is_video, is_animated: it.is_animated, page_count: it.page_count as i32,
+                                    thumb: Image::default(), has_thumb: false,
+                                }).collect();
+                                w.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
+                                w.set_status_text(format!("{} karya • pixiv ({}).", count, note).into());
+                            }
+                        });
+                        for (idx, s_key, t_url) in thumbs {
+                            if *gen_ref.lock().unwrap() != my_gen { break; }
+                            let cf = thumb_cache_path(&s_key, &t_url);
+                            let bytes = if let Ok(c) = tokio::fs::read(&cf).await { Some(c) } else {
+                                match http.get_bytes(&s_key, &t_url, "https://www.pixiv.net/").await {
+                                    Ok(b) => { let _ = tokio::fs::write(&cf, &b).await; Some(b) }
+                                    Err(_) => None,
+                                }
+                            };
+                            if let Some(raw_bytes) = bytes {
+                                let ui_img = ui_weak.clone();
+                                let gc = Arc::clone(&gen_ref);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if *gc.lock().unwrap() != my_gen { return; }
+                                    if let Some(img) = decode_to_slint_image(&raw_bytes) {
+                                        if let Some(w) = ui_img.upgrade() {
+                                            let m = w.get_results();
+                                            if let Some(mut c) = m.row_data(idx) {
+                                                c.thumb = img; c.has_thumb = true; m.set_row_data(idx, c);
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let ui_e = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_e.upgrade() {
+                                w.set_is_loading(false);
+                                w.set_status_text(e.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let ui_handle = ui.as_weak();
+        let viewer_state = Arc::clone(&viewer_state);
+        ui.on_viewer_toggle_fav(move || {
+            let entry = viewer_state.lock().ok().and_then(|s| s.last_entry.clone());
+            let Some(item) = entry else { return; };
+            let mut list = load_favorites();
+            let now_fav = if let Some(pos) = list.iter().position(|f| f.site == item.site && f.id == item.id) {
+                list.remove(pos);
+                false
+            } else {
+                list.insert(0, item);
+                true
+            };
+            save_favorites(&list);
+            if let Some(u) = ui_handle.upgrade() {
+                u.set_viewer_is_fav(now_fav);
+                u.set_viewer_status(if now_fav { "Ditambahkan ke Favorit Lokal." } else { "Dihapus dari Favorit Lokal." }.into());
+            }
+        });
+    }
+
     ui.on_open_github_releases(|| {
         updater::open_url(updater::RELEASES_PAGE_URL);
     });
@@ -1228,7 +1494,33 @@ async fn main() -> Result<(), slint::PlatformError> {
                     _ => format!("Tab {} disiapkan (provider menyusul).", s),
                 };
                 u.set_status_text(msg.into());
-                u.set_results(ModelRc::from(Rc::new(VecModel::<CardData>::default())));
+                if s == "favorites" {
+                    let favs = load_favorites();
+                    let cards: Vec<CardData> = favs
+                        .into_iter()
+                        .map(|f| CardData {
+                            id: f.id.into(),
+                            title: f.title.into(),
+                            meta: f.meta.into(),
+                            site: f.site.into(),
+                            tags: f.tags.into(),
+                            url: f.source_url.into(),
+                            thumb_url: f.thumb_url.into(),
+                            view_url: f.view_url.into(),
+                            download_url: f.download_url.into(),
+                            is_video: f.is_video,
+                            is_animated: f.is_animated,
+                            page_count: f.page_count as i32,
+                            thumb: Image::default(),
+                            has_thumb: false,
+                        })
+                        .collect();
+                    let n = cards.len();
+                    u.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
+                    u.set_status_text(format!("{} favorit lokal tersimpan di data/favorites.json.", n).into());
+                } else {
+                    u.set_results(ModelRc::from(Rc::new(VecModel::<CardData>::default())));
+                }
                 u.set_tag_suggestions(ModelRc::from(Rc::new(VecModel::<TagSuggestion>::default())));
             }
         });
@@ -1273,6 +1565,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 

@@ -76,7 +76,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.4.2 (Portable)";
+    title: "Santay v0.5.0 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1280px;
@@ -122,6 +122,9 @@ export component MainWindow inherits Window {
     in-out property <string> r34-rating: "all";
     in-out property <string> r34-media: "all";
     in-out property <string> r34-ai: "all";
+    in-out property <bool> r34-auto-tag: true;
+    in-out property <bool> pixiv-auto-jp: true;
+    in-out property <bool> viewer-is-fav: false;
 
     // Pixiv filters
     in-out property <string> pixiv-mode: "all";
@@ -134,7 +137,7 @@ export component MainWindow inherits Window {
     in-out property <int> pixiv-min-stat: 0;
 
     // Update properties
-    in-out property <string> current-version: "0.4.2";
+    in-out property <string> current-version: "0.5.0";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -158,6 +161,9 @@ export component MainWindow inherits Window {
     callback apply-tag-suggestion(string);
     callback clear-suggestions();
     callback toggle-pixiv-users(string);
+    callback pixiv-special(string);
+    callback viewer-related();
+    callback viewer-toggle-fav();
     callback open-item(CardData);
     callback close-viewer();
     callback viewer-change-page(int);
@@ -250,6 +256,22 @@ export component MainWindow inherits Window {
                         root.total-pages = 0;
                         root.jump-page-text = "1";
                         root.select-site("pixiv");
+                    }
+                }
+
+                SiteButton {
+                    badge-text: "★";
+                    badge-bg: #eab308;
+                    badge-fg: #181a21;
+                    label: "Favorit Lokal";
+                    active: root.active-site == "favorites" && !root.show-settings && !root.show-update;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.active-site = "favorites";
+                        root.current-page = 1;
+                        root.total-pages = 0;
+                        root.select-site("favorites");
                     }
                 }
 
@@ -416,6 +438,11 @@ export component MainWindow inherits Window {
                 Button { text: "Terbaru"; primary: root.r34-sort == "id_desc"; clicked => { root.r34-sort = "id_desc"; } }
                 Button { text: "Populer"; primary: root.r34-sort == "score_desc"; clicked => { root.r34-sort = "score_desc"; } }
                 Button { text: "Terlama"; primary: root.r34-sort == "id_asc"; clicked => { root.r34-sort = "id_asc"; } }
+                Button {
+                    text: root.r34-auto-tag ? "Auto Tag: ON" : "Auto Tag: OFF";
+                    primary: root.r34-auto-tag;
+                    clicked => { root.r34-auto-tag = !root.r34-auto-tag; }
+                }
 
                 Rectangle { width: 8px; }
                 Text { text: "Rating:"; color: #9aa0b2; font-size: 12px; vertical-alignment: center; }
@@ -469,6 +496,15 @@ export component MainWindow inherits Window {
                             root.pixiv-order = root.pixiv-order == "date_d" ? "date" : "date_d";
                         }
                     }
+                    Button {
+                        text: root.pixiv-auto-jp ? "Auto JP: ON" : "Auto JP: OFF";
+                        primary: root.pixiv-auto-jp;
+                        clicked => { root.pixiv-auto-jp = !root.pixiv-auto-jp; }
+                    }
+                    Button { text: "Rank D"; clicked => { root.pixiv-special("daily"); } }
+                    Button { text: "Rank W"; clicked => { root.pixiv-special("weekly"); } }
+                    Button { text: "Rank R18"; clicked => { root.pixiv-special("daily_r18"); } }
+                    Button { text: "BM Akun"; clicked => { root.pixiv-special("bookmarks"); } }
                     Button {
                         text: root.pixiv-hide-ai ? "AI: Sembunyi" : "AI: Tampil";
                         primary: root.pixiv-hide-ai;
@@ -931,6 +967,15 @@ export component MainWindow inherits Window {
                         overflow: elide;
                     }
                     Button {
+                        text: root.viewer-is-fav ? "★ Favorit" : "☆ Favorit";
+                        primary: root.viewer-is-fav;
+                        clicked => { root.viewer-toggle-fav(); }
+                    }
+                    Button {
+                        text: "Terkait";
+                        clicked => { root.viewer-related(); }
+                    }
+                    Button {
                         text: root.viewer-save-busy ? "Menyimpan..." : "Simpan File";
                         enabled: !root.viewer-save-busy;
                         clicked => { root.save-current-media(); }
@@ -1044,6 +1089,7 @@ export component MainWindow inherits Window {
         }
     }
 }
+
 
 
 

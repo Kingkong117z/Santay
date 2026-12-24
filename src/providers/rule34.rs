@@ -256,3 +256,8 @@ impl SiteProvider for Rule34Provider {
         self.search_with_opts(http, query, page, &Rule34Options::default()).await
     }
 }
+
+pub async fn resolve_best_tag(http: &HttpEngine, term: &str) -> Option<String> {
+    let list = autocomplete(http, term).await.ok()?;
+    list.into_iter().next().map(|s| s.value)
+}

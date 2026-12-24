@@ -328,3 +328,134 @@ impl SiteProvider for PixivProvider {
         self.search_with_opts(http, query, page, &PixivOptions::default()).await
     }
 }
+
+pub async fn resolve_jp_tag(http: &HttpEngine, term: &str) -> Option<String> {
+    let list = autocomplete(http, term).await.ok()?;
+    list.into_iter().next().map(|s| s.value)
+}
+
+fn map_generic_item(it: &Value) -> Option<MediaItem> {
+    let id = it["id"]
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| it["id"].as_u64().map(|n| n.to_string()))
+        .or_else(|| it["illustId"].as_u64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    if id.is_empty() {
+        return None;
+    }
+    let title = it["title"].as_str().unwrap_or("Pixiv Artwork").to_string();
+    let artist = it["userName"]
+        .as_str()
+        .or_else(|| it["user_name"].as_str())
+        .unwrap_or("Artist")
+        .to_string();
+    let thumb = it["url"].as_str().unwrap_or("").to_string();
+    let page_count = it["pageCount"]
+        .as_u64()
+        .or_else(|| it["illust_page_count"].as_str().and_then(|s| s.parse().ok()))
+        .unwrap_or(1)
+        .max(1) as u32;
+    let is_ugoira = it["illustType"].as_u64() == Some(2)
+        || it["illust_type"].as_str() == Some("2");
+    let tags = it["tags"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+
+    let mut meta_parts = vec![artist];
+    if is_ugoira { meta_parts.push("ANIM".to_string()); }
+    if page_count > 1 { meta_parts.push(format!("{} hal", page_count)); }
+
+    Some(MediaItem {
+        source_url: format!("https://www.pixiv.net/artworks/{}", id),
+        thumb_url: thumb.clone(),
+        view_url: thumb.clone(),
+        download_url: thumb,
+        id,
+        title,
+        meta: meta_parts.join(" • "),
+        site: "pixiv".to_string(),
+        tags,
+        is_video: false,
+        is_animated: is_ugoira,
+        page_count,
+        likes: 0,
+        bookmarks: 0,
+        views: 0,
+    })
+}
+
+pub async fn fetch_ranking(http: &HttpEngine, mode: &str, page: usize) -> Result<SearchResult, String> {
+    let url = format!(
+        "https://www.pixiv.net/ranking.php?mode={}&format=json&p={}",
+        urlencoding::encode(mode),
+        page.max(1)
+    );
+    let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/ranking.php").await?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Gagal baca JSON ranking Pixiv: {}", e))?;
+    let items: Vec<MediaItem> = parsed["contents"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(map_generic_item)
+        .take(20)
+        .collect();
+    Ok(SearchResult {
+        items,
+        total: None,
+        mode_note: format!("ranking-{}", mode),
+    })
+}
+
+pub async fn fetch_user_bookmarks(http: &HttpEngine, page: usize) -> Result<SearchResult, String> {
+    let uid = http
+        .config()
+        .site_cookies
+        .get("pixiv")
+        .and_then(|c| {
+            c.cookie_header
+                .split(';')
+                .find_map(|p| p.trim().strip_prefix("PHPSESSID="))
+                .and_then(|s| s.split('_').next())
+                .filter(|s| !s.is_empty() && s.chars().all(|ch| ch.is_ascii_digit()))
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| "Login Pixiv diperlukan untuk melihat Bookmark Akun.".to_string())?;
+
+    let offset = page.saturating_sub(1) * 20;
+    let url = format!(
+        "https://www.pixiv.net/ajax/user/{}/illusts/bookmarks?tag=&offset={}&limit=20&rest=show&lang=en",
+        uid, offset
+    );
+    let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Gagal baca bookmark Pixiv: {}", e))?;
+    let works = parsed["body"]["works"].as_array().cloned().unwrap_or_default();
+    let total = parsed["body"]["total"].as_u64();
+    let items: Vec<MediaItem> = works.iter().filter_map(map_generic_item).collect();
+    Ok(SearchResult {
+        items,
+        total,
+        mode_note: "bookmark-akun".to_string(),
+    })
+}
+
+pub async fn fetch_related_works(http: &HttpEngine, id: &str) -> Result<SearchResult, String> {
+    let url = format!(
+        "https://www.pixiv.net/ajax/illust/{}/recommend/init?limit=20&lang=en",
+        urlencoding::encode(id)
+    );
+    let raw = http.get_text("pixiv", &url, "https://www.pixiv.net/").await?;
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Gagal baca karya terkait Pixiv: {}", e))?;
+    let works = parsed["body"]["illusts"].as_array().cloned().unwrap_or_default();
+    let items: Vec<MediaItem> = works.iter().filter_map(map_generic_item).take(20).collect();
+    Ok(SearchResult {
+        items,
+        total: None,
+        mode_note: format!("terkait #{}", id),
+    })
+}
