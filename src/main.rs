@@ -202,7 +202,7 @@ fn run_search(
     };
 
     if site != "rule34" && site != "pixiv" {
-        u.set_status_text(format!("Provider '{}' belum aktif di v0.5.1.", site).into());
+        u.set_status_text(format!("Provider '{}' belum aktif di v0.6.0.", site).into());
         return;
     }
 
@@ -446,8 +446,14 @@ fn load_viewer_page(
             u.set_viewer_loading(false);
             match res {
                                 Ok(bytes) => {
-                    if media_player::is_gif_url(&view_url) || media_player::is_gif_bytes(&bytes) {
-                        if let Some(frames) = media_player::decode_gif_frames(&bytes, 1000) {
+                    let anim_frames = if media_player::is_zip_bytes(&bytes) {
+                        media_player::decode_ugoira_zip(&bytes, 1000)
+                    } else if media_player::is_gif_url(&view_url) || media_player::is_gif_bytes(&bytes) {
+                        media_player::decode_gif_frames(&bytes, 1000)
+                    } else {
+                        None
+                    };
+                    if let Some(frames) = anim_frames {
                             let first_img = frames[0].to_slint_image();
                             u.set_viewer_image(first_img);
                             u.set_viewer_has_image(true);
@@ -1353,6 +1359,127 @@ async fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+        {
+        let order = if cfg.collection_site_order.is_empty() {
+            config::default_collection_order()
+        } else {
+            cfg.collection_site_order.clone()
+        };
+        let rows: Vec<CollectionSiteRow> = order
+            .into_iter()
+            .map(|k| CollectionSiteRow { key: k.clone().into(), label: k.into() })
+            .collect();
+        ui.set_col_sites(ModelRc::from(Rc::new(VecModel::from(rows))));
+    }
+
+    let apply_collections = {
+        let ui_handle = ui.as_weak();
+        let http_state = Arc::clone(&http_state);
+        move |scope: String| {
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let q = u.get_col_query().to_string().to_lowercase();
+            let media = u.get_col_media().to_string();
+
+            if scope == "online" || scope == "pixiv" {
+                u.set_is_loading(true);
+                u.set_status_text("Memuat koleksi akun online Pixiv...".into());
+                let http = http_state.lock().unwrap().clone();
+                let ui_w = ui_handle.clone();
+                tokio::spawn(async move {
+                    match providers::pixiv::fetch_user_bookmarks(&http, 1).await {
+                        Ok(sr) => {
+                            let cards: Vec<CardData> = sr.items.into_iter()
+                                .filter(|it| (media == "all") || (media == "video" && (it.is_video || it.is_animated)) || (media == "image" && !it.is_video))
+                                .filter(|it| q.is_empty() || it.title.to_lowercase().contains(&q) || it.tags.to_lowercase().contains(&q))
+                                .map(|it| CardData {
+                                    id: it.id.into(), title: it.title.into(), meta: it.meta.into(), site: it.site.into(),
+                                    tags: it.tags.into(), url: it.source_url.into(), thumb_url: it.thumb_url.into(),
+                                    view_url: it.view_url.into(), download_url: it.download_url.into(),
+                                    is_video: it.is_video, is_animated: it.is_animated, page_count: it.page_count as i32,
+                                    thumb: Image::default(), has_thumb: false,
+                                }).collect();
+                            let n = cards.len();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui_w.upgrade() {
+                                    w.set_is_loading(false);
+                                    w.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
+                                    w.set_status_text(format!("{} item koleksi akun online.", n).into());
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui_w.upgrade() {
+                                    w.set_is_loading(false);
+                                    w.set_status_text(e.into());
+                                }
+                            });
+                        }
+                    }
+                });
+                return;
+            }
+
+            let favs = load_favorites();
+            let cards: Vec<CardData> = favs.into_iter()
+                .filter(|f| match scope.as_str() {
+                    "all" | "local" => true,
+                    site => f.site.eq_ignore_ascii_case(site),
+                })
+                .filter(|f| match media.as_str() {
+                    "video" => f.is_video || f.is_animated,
+                    "image" => !f.is_video,
+                    _ => true,
+                })
+                .filter(|f| q.is_empty() || f.title.to_lowercase().contains(&q) || f.tags.to_lowercase().contains(&q) || f.site.to_lowercase().contains(&q))
+                .map(|f| CardData {
+                    id: f.id.into(), title: f.title.into(), meta: f.meta.into(), site: f.site.into(),
+                    tags: f.tags.into(), url: f.source_url.into(), thumb_url: f.thumb_url.into(),
+                    view_url: f.view_url.into(), download_url: f.download_url.into(),
+                    is_video: f.is_video, is_animated: f.is_animated, page_count: f.page_count as i32,
+                    thumb: Image::default(), has_thumb: false,
+                }).collect();
+            let n = cards.len();
+            u.set_results(ModelRc::from(Rc::new(VecModel::from(cards))));
+            u.set_status_text(format!("{} item koleksi ({}).", n, scope).into());
+        }
+    };
+
+    {
+        let apply = apply_collections.clone();
+        ui.on_col_select(move |scope| apply(scope.to_string()));
+    }
+    {
+        let ui_handle = ui.as_weak();
+        let apply = apply_collections.clone();
+        ui.on_col_search(move || {
+            if let Some(u) = ui_handle.upgrade() {
+                apply(u.get_col_scope().to_string());
+            }
+        });
+    }
+    {
+        let ui_handle = ui.as_weak();
+        let cfg_state = Arc::clone(&cfg_state);
+        ui.on_col_move_site(move |idx, delta| {
+            let Some(u) = ui_handle.upgrade() else { return; };
+            let model = u.get_col_sites();
+            let mut items: Vec<CollectionSiteRow> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
+            let cur = idx as isize;
+            let dst = cur + delta as isize;
+            if dst < 0 || dst >= items.len() as isize {
+                return;
+            }
+            items.swap(cur as usize, dst as usize);
+            let order: Vec<String> = items.iter().map(|x| x.key.to_string()).collect();
+            if let Ok(mut c) = cfg_state.lock() {
+                c.collection_site_order = order;
+                save_config(&c);
+            }
+            u.set_col_sites(ModelRc::from(Rc::new(VecModel::from(items))));
+        });
+    }
+
     ui.on_open_github_releases(|| {
         updater::open_url(updater::RELEASES_PAGE_URL);
     });
@@ -1588,6 +1715,7 @@ async fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
+
 
 
 

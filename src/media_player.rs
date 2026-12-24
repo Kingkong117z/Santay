@@ -55,3 +55,42 @@ pub fn is_gif_url(url: &str) -> bool {
 pub fn is_gif_bytes(bytes: &[u8]) -> bool {
     bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a")
 }
+
+pub fn is_zip_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && &bytes[..4] == b"PK\x03\x04"
+}
+
+pub fn decode_ugoira_zip(bytes: &[u8], max_dim: u32) -> Option<Vec<GifFrame>> {
+    use std::io::Read;
+    let cursor = Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(cursor).ok()?;
+    let mut names: Vec<String> = (0..archive.len())
+        .filter_map(|i| {
+            let name = archive.by_index(i).ok()?.name().to_string();
+            let low = name.to_ascii_lowercase();
+            if low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".png") || low.ends_with(".webp") {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+
+    let mut out = Vec::with_capacity(names.len().min(120));
+    for name in names.into_iter().take(120) {
+        let Ok(mut entry) = archive.by_name(&name) else { continue; };
+        let mut buf = Vec::new();
+        if entry.read_to_end(&mut buf).is_err() { continue; }
+        let Ok(img) = image::load_from_memory(&buf) else { continue; };
+        let rgba = img.thumbnail(max_dim, max_dim).to_rgba8();
+        let (width, height) = rgba.dimensions();
+        out.push(GifFrame {
+            width,
+            height,
+            rgba: rgba.into_raw(),
+            delay_ms: 80,
+        });
+    }
+    if out.len() > 1 { Some(out) } else { None }
+}

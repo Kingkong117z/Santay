@@ -1,5 +1,10 @@
 ﻿import { Button, LineEdit, ScrollView, ProgressIndicator } from "std-widgets.slint";
 
+export struct CollectionSiteRow {
+    key: string,
+    label: string,
+}
+
 export struct CardData {
     id: string,
     title: string,
@@ -76,7 +81,7 @@ component SiteButton inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "Santay v0.5.1 (Portable)";
+    title: "Santay v0.6.0 (Portable)";
     min-width: 1024px;
     min-height: 640px;
     preferred-width: 1280px;
@@ -95,6 +100,21 @@ export component MainWindow inherits Window {
     in-out property <bool> mute-pixiv: false;
     in-out property <bool> is-loading: false;
     in-out property <bool> show-settings: false;
+    in-out property <bool> show-collections: false;
+    in-out property <string> col-scope: "all";       // all | local | online | <site>
+    in-out property <string> col-media: "all";       // all | image | video
+    in-out property <string> col-query: "";
+    in-out property <[CollectionSiteRow]> col-sites: [
+        { key: "rule34", label: "rule34" },
+        { key: "pixiv", label: "pixiv" },
+        { key: "nhentai", label: "nhentai" },
+        { key: "hitomi", label: "hitomi" },
+        { key: "rule34video", label: "rule34video" },
+        { key: "pawchive", label: "pawchive" },
+    ];
+    callback col-select(string);
+    callback col-search();
+    callback col-move-site(int, int);
     in-out property <bool> show-update: false;
     in-out property <bool> auth-busy: false;
     in-out property <string> status-text: "Siap. Pilih situs dan klik Cari.";
@@ -137,7 +157,7 @@ export component MainWindow inherits Window {
     in-out property <int> pixiv-min-stat: 0;
 
     // Update properties
-    in-out property <string> current-version: "0.5.1";
+    in-out property <string> current-version: "0.6.0";
     in-out property <string> latest-version: "";
     in-out property <bool> update-available: false;
     in-out property <bool> update-checking: false;
@@ -322,6 +342,19 @@ export component MainWindow inherits Window {
 
                 Rectangle { vertical-stretch: 1; }
 
+                Button {
+                    height: 34px;
+                    text: "Koleksi";
+                    primary: root.show-collections;
+                    clicked => {
+                        root.show-settings = false;
+                        root.show-update = false;
+                        root.show-collections = !root.show-collections;
+                        if root.show-collections {
+                            root.col-select(root.col-scope);
+                        }
+                    }
+                }
                 Button {
                     height: 34px;
                     text: root.privacy-blur ? "Blur: ON" : "Blur: OFF";
@@ -1089,6 +1122,7 @@ export component MainWindow inherits Window {
         }
     }
 }
+
 
 
 

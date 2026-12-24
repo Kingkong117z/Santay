@@ -17,6 +17,8 @@ pub struct AppConfig {
     pub global_mute: bool,
     #[serde(default)]
     pub muted_sites: Vec<String>,
+    #[serde(default = "default_collection_order")]
+    pub collection_site_order: Vec<String>,
     pub items_per_page: usize,
     pub default_user_agent: String,
     pub rule34_user_id: String,
@@ -30,6 +32,7 @@ impl Default for AppConfig {
             privacy_blur: true,
             global_mute: true,
             muted_sites: Vec::new(),
+            collection_site_order: default_collection_order(),
             items_per_page: 20,
             default_user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0".to_string(),
             rule34_user_id: String::new(),
@@ -81,3 +84,14 @@ pub fn save_config(cfg: &AppConfig) {
     }
 }
 
+
+pub fn default_collection_order() -> Vec<String> {
+    vec![
+        "rule34".into(),
+        "pixiv".into(),
+        "nhentai".into(),
+        "hitomi".into(),
+        "rule34video".into(),
+        "pawchive".into(),
+    ]
+}
